@@ -1,4 +1,8 @@
-import { auth, logOut as firebaseSignOut } from './firebase.ts';
+import {
+  auth,
+  getFirebaseIdToken,
+  logOut as firebaseSignOut,
+} from './firebase.ts';
 
 export type UserRole = 'USER' | 'ADMIN';
 export type SharePermission = 'VIEW' | 'DOWNLOAD';
@@ -114,12 +118,7 @@ async function resolveBearerToken(): Promise<string | null> {
   if (memoryAuthToken) {
     return memoryAuthToken;
   }
-  await auth.authStateReady();
-  const firebaseUser = auth.currentUser;
-  if (firebaseUser) {
-    return firebaseUser.getIdToken();
-  }
-  return null;
+  return getFirebaseIdToken();
 }
 
 async function parseErrorMessage(res: Response): Promise<string> {
@@ -135,20 +134,24 @@ async function parseErrorMessage(res: Response): Promise<string> {
 async function apiFetch(
   input: string,
   init: RequestInit = {},
-  requireToken: boolean = true,
+  attachBearer: boolean = true,
 ): Promise<Response> {
   const headers = new Headers(init.headers);
-  if (requireToken) {
+  headers.set('X-TrustVault-Client', '1');
+  if (attachBearer) {
     const token = await resolveBearerToken();
-    if (!token) {
-      throw new ApiError('Please sign in to continue.', 401);
+    if (token) {
+      headers.set('Authorization', `Bearer ${token}`);
     }
-    headers.set('Authorization', `Bearer ${token}`);
   }
   if (typeof init.body === 'string' && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
-  const res = await fetch(input, { ...init, headers });
+  const res = await fetch(input, {
+    ...init,
+    headers,
+    credentials: 'same-origin',
+  });
   if (!res.ok) {
     throw new ApiError(await parseErrorMessage(res), res.status);
   }
@@ -196,20 +199,32 @@ export async function loginWithCredentials(input: {
   return data.session.user;
 }
 
-export async function fetchCurrentSession(): Promise<SessionUser | null> {
-  const token = await resolveBearerToken();
-  if (!token) return null;
+export async function fetchCurrentSession(
+  options: { propagateErrors?: boolean } = {},
+): Promise<SessionUser | null> {
   try {
     const res = await apiFetch('/api/auth/session');
     const data = (await res.json()) as { session: { user: SessionUser } };
     return data.session.user;
-  } catch {
+  } catch (error) {
+    if (options.propagateErrors && error instanceof ApiError && error.status !== 401) {
+      throw error;
+    }
     return null;
   }
 }
 
 export async function signOutAll(): Promise<void> {
   setMemoryAuthToken(null);
+  try {
+    await fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'X-TrustVault-Client': '1' },
+    });
+  } catch {
+    // Best-effort server cookie clear
+  }
   if (auth.currentUser) {
     await firebaseSignOut();
   }

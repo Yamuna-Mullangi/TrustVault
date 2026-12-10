@@ -10,7 +10,11 @@ const __dirname = path.dirname(__filename);
 
 async function startServer() {
   const app = createApp();
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT || 3000);
+
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
 
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
@@ -27,7 +31,7 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`TrustVault server listening on http://0.0.0.0:${PORT}`);
+    console.log(`TrustVault server listening on http://localhost:${PORT} (port ${PORT})`);
   });
 }
 

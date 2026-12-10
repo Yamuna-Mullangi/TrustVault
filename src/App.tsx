@@ -5,7 +5,6 @@ import { auth } from './lib/firebase.ts';
 import {
   ApiError,
   fetchCurrentSession,
-  getMemoryAuthToken,
   listDocuments,
   signOutAll,
   type DocumentItem,
@@ -35,16 +34,11 @@ export default function App() {
   useEffect(() => {
     let active = true;
 
-    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
+    const unsubscribe = onAuthStateChanged(auth, async () => {
       if (!active) return;
-      if (firebaseUser || getMemoryAuthToken()) {
-        const sessionUser = await fetchCurrentSession();
-        if (active) {
-          setUser(sessionUser);
-          setAuthReady(true);
-        }
-      } else {
-        setUser(null);
+      const sessionUser = await fetchCurrentSession();
+      if (active) {
+        setUser(sessionUser);
         setAuthReady(true);
       }
     });

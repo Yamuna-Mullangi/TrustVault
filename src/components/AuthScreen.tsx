@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Lock, ArrowRight } from 'lucide-react';
-import { signInWithGoogle } from '../lib/firebase.ts';
+import { logOut, signInWithGoogle } from '../lib/firebase.ts';
 import {
   ApiError,
   fetchCurrentSession,
@@ -66,15 +66,33 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
     setGoogleSubmitting(true);
     try {
       await signInWithGoogle();
-      const sessionUser = await fetchCurrentSession();
+      const sessionUser = await fetchCurrentSession({ propagateErrors: true });
       if (!sessionUser) {
+        await logOut().catch(() => {});
         setError('Could not initialize your vault session after Google sign-in.');
         return;
       }
       onAuthenticated(sessionUser);
     } catch (err) {
-      if (err instanceof Error && err.message.includes('popup-closed-by-user')) {
+      await logOut().catch(() => {});
+      if (err instanceof ApiError) {
+        setError(err.message);
+      } else if (err instanceof Error && err.message.includes('popup-closed-by-user')) {
         setError('Sign-in popup was closed before completing.');
+      } else if (err instanceof Error && err.message.includes('unauthorized-domain')) {
+        setError(
+          'This domain is not authorized in Firebase Auth. Open the app at http://localhost:3000 or add this domain under Firebase Console -> Authentication -> Settings -> Authorized domains.',
+        );
+      } else if (err instanceof Error && err.message.includes('operation-not-allowed')) {
+        setError(
+          'Google Sign-In is not enabled in Firebase Console. Enable Google under Authentication -> Sign-in method.',
+        );
+      } else if (err instanceof Error && err.message.includes('invalid-api-key')) {
+        setError(
+          'Firebase Web API key is invalid or misconfigured in firebase-applet-config.json.',
+        );
+      } else if (err instanceof Error && err.message.includes('popup-blocked')) {
+        setError('Sign-in popup was blocked by your browser. Please allow popups and try again.');
       } else {
         setError('Google sign-in failed. Please try again or use email credentials.');
       }

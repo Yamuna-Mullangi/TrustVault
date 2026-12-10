@@ -4,11 +4,15 @@ import { db } from './db/index.ts';
 import { users } from './db/schema.ts';
 import {
   createRequireAuth,
+  parseCookieValue,
+  SESSION_COOKIE_NAME,
+  validateCookieCsrf,
   type AuthMiddlewareDeps,
   type AuthRequest,
 } from './middleware/auth.ts';
 import {
   authenticateCredentials,
+  DEFAULT_SESSION_TTL_SECONDS,
   hashPassword,
   normalizeEmail,
   signSessionToken,
@@ -29,6 +33,21 @@ export interface AppDeps {
   authzRepo?: AuthzRepository;
   documentsRepo?: DocumentsRepository;
   auditRepo?: AuditRepository;
+}
+
+function getSessionCookieOptions(req: express.Request) {
+  const isSecure =
+    process.env['NODE_ENV'] === 'production' ||
+    req.secure ||
+    req.headers['x-forwarded-proto'] === 'https';
+
+  return {
+    httpOnly: true,
+    sameSite: 'lax' as const,
+    secure: isSecure,
+    path: '/',
+    maxAge: DEFAULT_SESSION_TTL_SECONDS * 1000,
+  };
 }
 
 export function createApp(deps: AppDeps = {}): Express {
@@ -98,6 +117,7 @@ export function createApp(deps: AppDeps = {}): Express {
         role: createdUser.role,
       };
       const token = signSessionToken(sessionUser);
+      res.cookie(SESSION_COOKIE_NAME, token, getSessionCookieOptions(req));
 
       res.status(201).json({
         token,
@@ -162,6 +182,7 @@ export function createApp(deps: AppDeps = {}): Express {
       });
 
       const token = signSessionToken(user);
+      res.cookie(SESSION_COOKIE_NAME, token, getSessionCookieOptions(req));
       res.status(200).json({
         token,
         session: { user },
@@ -170,6 +191,21 @@ export function createApp(deps: AppDeps = {}): Express {
       console.error('Login failed:', error);
       res.status(500).json({ error: 'Login failed. Please try again later.' });
     }
+  });
+
+  /**
+   * POST /api/auth/logout
+   * Clears the HttpOnly session cookie (enforcing CSRF check if a cookie is present).
+   */
+  app.post('/api/auth/logout', (req, res) => {
+    const hasCookie = Boolean(parseCookieValue(req.headers.cookie, SESSION_COOKIE_NAME));
+    if (hasCookie && !validateCookieCsrf(req)) {
+      res.status(403).json({ error: 'Forbidden: CSRF check failed' });
+      return;
+    }
+    const { maxAge: _ignored, ...clearOptions } = getSessionCookieOptions(req);
+    res.clearCookie(SESSION_COOKIE_NAME, clearOptions);
+    res.status(200).json({ ok: true });
   });
 
   /**

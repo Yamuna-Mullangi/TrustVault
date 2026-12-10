@@ -40,3 +40,20 @@ TrustVault was constructed in five progressive security phases on **Cloud SQL fo
 ### 4. Preventing Token Leakage & Inline Stored XSS
 - **Initial Pitfall**: Storing Bearer JWTs in `localStorage` or appending auth tokens to `<iframe src="/api/documents/:id/content?token=...">` exposes credentials to XSS and server access logs, and serving uploaded `text/html` or `image/svg+xml` inline executes attacker scripts on the app origin.
 - **Correction**: Kept credentials Bearer tokens strictly in React JS memory (`src/lib/api.ts`), fetched file bytes via authenticated `Authorization: Bearer` headers into ephemeral `Blob` URLs revoked on cleanup, downgraded script-capable MIME types to `text/plain; charset=utf-8`, and sent `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, and `Content-Security-Policy: default-src 'none'; sandbox` on every content response.
+
+---
+
+## Render PostgreSQL & Firebase Auth Integration Corrections
+
+### 5. Render TLS Configuration & Missing `SQL_PORT` in Drizzle / Pool Config
+- **Initial Pitfall**: `src/db/drizzle.config.ts` hardcoded `ssl: false` and omitted `SQL_PORT`, while `src/db/index.ts` hardcoded `port: 5432` instead of reading `SQL_PORT`. Render PostgreSQL external connections require TLS, and `.env` contained a UTF-8 BOM and lacked `AUTH_SESSION_SECRET` and `SQL_PORT`.
+- **Correction**: Updated `src/db/index.ts` and `src/db/drizzle.config.ts` to read `SQL_PORT` and enforce strict certificate verification (`ssl: { rejectUnauthorized: true }`), configured `AUTH_SESSION_SECRET` and `SQL_PORT` cleanly in `.env`, pushed the schema to Render PostgreSQL, and applied the `trg_prevent_audit_log_mutation` append-only trigger on `public.audit_logs`.
+
+### 6. Fail-Closed Firebase Admin Verification, ESM JSON Loading & Refresh Persistence
+- **Initial Pitfall**:
+  - `src/lib/firebase-admin.ts` initialized `firebase-admin/app` with only `projectId` (ignoring `FIREBASE_SERVICE_ACCOUNT_JSON`) and imported `firebase-applet-config.json` without an ESM import attribute, which threw `ERR_IMPORT_ATTRIBUTE_MISSING` under native `node --test`.
+  - Email/password sessions existed only in JS memory (`memoryAuthToken`), causing page refreshes to lose login state, while `getOrCreateUser()` in `src/db/users.ts` only conflicted on `users.uid` and would throw an unhandled unique-email error if a password user later tried Google Sign-In.
+- **Correction**:
+  - Updated `src/lib/firebase-admin.ts` to parse `FIREBASE_SERVICE_ACCOUNT_JSON` (unescaping `\\n` in `private_key`), initialize Admin SDK once with `cert(...)`, verify tokens with `verifyIdToken(token, true)`, and fail closed with a clear `FirebaseAdminConfigError` (`503`) if credentials are missing rather than silently bypassing authentication.
+  - Updated `src/db/users.ts` to detect email/provider conflicts cleanly (`EmailAccountConflictError` → `409`) without overwriting password accounts, and to log `USER_REGISTERED` transactionally for newly provisioned Firebase users.
+  - Added `HttpOnly`, `SameSite=Lax`, `Secure`-in-production `tv_session` cookies on `/api/auth/register` and `/api/auth/login` plus `/api/auth/logout`, enforced CSRF validation (`X-TrustVault-Client: 1` + `Origin`/`Referer` host match) on cookie-authenticated mutations in `src/middleware/auth.ts`, and updated `src/lib/api.ts` + `src/App.tsx` so refreshing the page preserves authentication for both Firebase and credential users.

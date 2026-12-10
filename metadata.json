@@ -1,0 +1,6 @@
+{
+  "name": "TrustVault",
+  "description": "Secure document-sharing vault with role-based access control, active share verification, and tamper-evident audit logging.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

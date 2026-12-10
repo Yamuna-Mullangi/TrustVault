@@ -1,0 +1,86 @@
+# TrustVault Threat Model (`THREATS.md`)
+
+This document enumerates the primary OWASP Top 10 and vault-specific threats against TrustVault, maps each threat to the exact server-side code that mitigates it, and cites the automated test that verifies the defense.
+
+---
+
+## 1. Broken Object Level Authorization / IDOR (OWASP A01 — Gate G1)
+
+- **Threat**: An authenticated attacker (`User B`) guesses or obtains the UUID of a private document owned by `User A` and calls `GET /api/documents/:id` or `GET /api/documents/:id/content` directly.
+- **Mitigation**:
+  - `lib/authz.ts` → `getDocumentAccess(userId, isAdmin, docId)`: Central fail-closed server-side authorization function. Validates UUID format, verifies the document exists and is not soft-deleted (`deletedAt IS NULL`), checks ownership (`ownerId === userId`), checks strict boolean `isAdmin === true`, and queries `shares` with `isNull(shares.revokedAt)`.
+  - `src/routes/documents.ts` → `GET /api/documents/:id` and `GET /api/documents/:id/content`: Both invoke `getDocumentAccess()` and return **HTTP `404 Not Found`** whenever `ok: false` so attackers cannot distinguish unauthorized document IDs from non-existent IDs (anti-enumeration).
+  - `src/db/schema.ts` → UUID primary keys (`uuid('id').defaultRandom()`) eliminate sequential ID guessing.
+- **Proof Tests**:
+  - `tests/documents.integration.test.ts` → `G1: User B cannot fetch User A document metadata or content (expects 404, zero data leak)`
+  - `tests/security.e2e.test.ts` → `ATTACK 1: IDOR`
+  - `lib/authz.test.ts` → `getDocumentAccess` unit suite
+
+---
+
+## 2. Immediate Revocation Bypass (Gate G2)
+
+- **Threat**: A recipient whose share was revoked attempts to reuse a bookmarked document URL, cached file response, or stale share record to read metadata or bytes after revocation.
+- **Mitigation**:
+  - `lib/authz.ts` → `drizzleAuthzRepository.findActiveShare()`: Enforces `isNull(shares.revokedAt)` directly in PostgreSQL (`WHERE document_id = $1 AND user_id = $2 AND revoked_at IS NULL LIMIT 1`), backed by the partial unique index `shares_active_doc_user_uidx` in `src/db/schema.ts`.
+  - `lib/documents.ts` → `drizzleDocumentsRepository.revokeShareWithAudit()`: Sets `revokedAt = new Date()` and writes the `REVOKE` audit entry inside a single `db.transaction()`.
+  - `src/routes/documents.ts` → `GET /api/documents/:id/content`: Sets `Cache-Control: no-store` so browsers and intermediate proxies never cache sensitive bytes after revocation.
+- **Proof Tests**:
+  - `tests/sharing.integration.test.ts` → `G2: User B gets 404 immediately after revoke, and re-sharing clears revokedAt and restores access`
+  - `lib/authz.test.ts` → `getDocumentAccess: denies revoked shares (revokedAt IS NOT NULL)`
+
+---
+
+## 3. Privilege Escalation — Horizontal & Vertical (OWASP A01 — Gates G3 & G4)
+
+- **Threat A (VIEW → DOWNLOAD Escalation, G3)**: A user with `VIEW`-only permission bypasses the hidden Download button in the UI and requests `GET /api/documents/:id/content?download=1` or `?mode=download`.
+- **Threat B (Recipient Mutating Owner Document, G4)**: A shared recipient (even with `DOWNLOAD` permission) calls `POST /api/documents/:id/shares`, `DELETE /api/documents/:id/shares/:userId`, `GET /api/documents/:id/shares`, or `DELETE /api/documents/:id`.
+- **Threat C (Self-Registration as Admin)**: An attacker passes `{ role: "ADMIN" }` during `POST /api/auth/register`.
+- **Mitigation**:
+  - `src/routes/documents.ts` → `GET /api/documents/:id/content`: Evaluates `canDownload = isOwner || isAdmin || access.permission === 'DOWNLOAD'` on the server and returns **HTTP `403 Forbidden`** when `?download=1` is requested by a `VIEW`-only recipient. (`src/components/DocumentDetailView.tsx` hides the Download button solely for UX.)
+  - `lib/authz.ts` → `requireOwnerOrAdmin(userId, isAdmin, docId)`: Enforced on all mutation endpoints (`POST /:id/shares`, `DELETE /:id/shares/:userId`, `GET /:id/shares`, `DELETE /:id`); never queries `shares` and rejects any non-owner/non-admin with **HTTP `403 Forbidden`**.
+  - `src/app.ts` → `POST /api/auth/register`: Hardcodes `role: 'USER'` and ignores any client-supplied `role` field.
+- **Proof Tests**:
+  - `tests/sharing.integration.test.ts` → `G3: VIEW-only user can access inline content but gets 403 on ?download=1, while Owner & Admin always bypass`
+  - `tests/sharing.integration.test.ts` → `G4: User B (even with active DOWNLOAD share) cannot share, revoke, list shares, or delete User A document (403)`
+  - `tests/security.e2e.test.ts` → `ATTACK 2: Privilege Escalation`
+
+---
+
+## 4. Audit Log Tampering & Repudiation (OWASP A09)
+
+- **Threat**: An attacker or rogue insider attempts to alter, delete, or inject fake entries into `audit_logs` via direct API calls or direct database edits, or causes race-condition forks in the hash chain.
+- **Mitigation**:
+  - `lib/audit.ts` → `writeAuditLog(tx, actorId, action, documentId, metadata)`: Strictly typed to require an active Drizzle `db.transaction` client (`tx`), acquires a PostgreSQL transaction-scoped advisory lock (`pg_advisory_xact_lock`) to serialize concurrent appends, canonicalizes JSON metadata (recursively sorting keys so PostgreSQL `jsonb` key reordering never causes false positives), and computes a SHA-256 hash linking `prevHash` to the current entry's fields.
+  - `lib/audit.ts` → `verifyAuditChain()` & `src/app.ts` → `GET /api/audit/verify`: Walks all rows ordered by monotonic `seq ASC`, verifying genesis `prevHash === null`, each `prevHash === previous.hash`, and recomputed SHA-256 hashes, returning `{ valid: false, brokenAtIndex }` on any modification or deletion.
+  - `src/app.ts` → `rejectAuditMutation`: Explicitly rejects `POST`, `PUT`, `PATCH`, and `DELETE` on `/api/audit` and `/api/audit/:id` with **HTTP `405 Method Not Allowed`**.
+  - `src/db/sql/lock_audit_log_permissions.sql`: Database-level DCL commands revoking `UPDATE`, `DELETE`, and `TRUNCATE` on `public.audit_logs` from the application database role, plus an optional `BEFORE UPDATE OR DELETE` PostgreSQL immutability trigger.
+  - `lib/audit.ts` → `listAuditLogsFromDb()`: Scopes `GET /api/audit` so non-admin owners only see events for documents they own (preventing cross-user audit snooping).
+- **Proof Tests**:
+  - `lib/audit.test.ts` → 8 unit tests covering canonical `jsonb` hashing, tampered actions, tampered metadata, deleted middle/genesis entries, and forged hash recomputations
+  - `tests/security.e2e.test.ts` → `ATTACK 3: Direct Audit Log Tampering via API` and `ATTACK 4: Cross-user audit snooping`
+
+---
+
+## 5. Session Hijacking, Credential Stuffing & Token Forgery (OWASP A07)
+
+- **Threat**: An attacker steals a token from browser storage (`localStorage`), forges a JWT with `role: "ADMIN"`, exploits timing differences to enumerate valid emails, or submits weak passwords.
+- **Mitigation**:
+  - `lib/auth.ts` → `hashPassword()` / `verifyPassword()` / `authenticateCredentials()`: Uses bcrypt (`bcryptjs`, cost factor 12) and performs a constant-work dummy bcrypt comparison when an account does not exist to prevent timing-based email enumeration.
+  - `lib/auth.ts` → `signSessionToken()` / `verifySessionToken()`: Signs HS256 JWTs with a server-side secret (`process.env.AUTH_SESSION_SECRET` with a 256-bit `crypto.randomBytes(32)` in-memory fallback) and verifies signatures using `crypto.timingSafeEqual` plus strict expiration (`exp > now`) checks.
+  - `src/middleware/auth.ts` → `createRequireAuth()`: Hydrates `req.session.user` (`id`, `role`) directly from PostgreSQL on every request (for both credentials JWTs and Firebase Admin `verifyIdToken()` tokens), ensuring revocations and role changes take effect immediately.
+  - `src/lib/api.ts`: Keeps credentials Bearer tokens strictly in JS memory (`memoryAuthToken`) and fetches short-lived Firebase ID tokens on demand via `user.getIdToken()`, **never** storing tokens in `localStorage`, `sessionStorage`, or URL query parameters.
+- **Proof Tests**:
+  - `lib/auth.test.ts` → `verifySessionToken rejects tampered role payload and expired tokens`
+  - `tests/security.e2e.test.ts` → `ATTACK 5: Session Hijacking / JWT Role Tampering`
+
+---
+
+## 6. Stored XSS, Path Traversal & Oversized File Uploads (OWASP A03 / A04)
+
+- **Threat**: An attacker uploads a malicious HTML/SVG file to execute scripts when viewed inline, uploads a multi-gigabyte payload to exhaust server memory, or injects CRLF/path-traversal characters into the filename.
+- **Mitigation**:
+  - `src/routes/documents.ts` → `uploadMiddleware`: Uses `multer.memoryStorage()` with a hard `10 MB` cap (`MAX_DOCUMENT_BYTES`), returning `413 Payload Too Large` on oversized uploads without touching the filesystem.
+  - `lib/documents.ts` → `sanitizeFilename()`, `resolveSafeInlineMimeType()`, `buildContentDisposition()`: Strips path separators and control/header characters from filenames, downgrades active script MIME types (`text/html`, `image/svg+xml`, `application/javascript`, etc.) to `text/plain; charset=utf-8`, and pairs every content response with `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, and `Content-Security-Policy: default-src 'none'; sandbox`.
+- **Proof Tests**:
+  - `tests/documents.integration.test.ts` → `Upload enforces 10MB limit, rejects unauthenticated requests, and neutralizes inline HTML XSS`

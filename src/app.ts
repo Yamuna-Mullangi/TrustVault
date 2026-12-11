@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { sql } from 'drizzle-orm';
 import express, { type Express } from 'express';
 import { db } from './db/index.ts';
 import { users } from './db/schema.ts';
@@ -52,10 +53,24 @@ function getSessionCookieOptions(req: express.Request) {
 
 export function createApp(deps: AppDeps = {}): Express {
   const app = express();
+  app.set('trust proxy', 1);
   const requireAuth = createRequireAuth(deps.authMiddlewareDeps);
   const auditRepo = deps.auditRepo ?? drizzleAuditRepository;
 
   app.use(express.json({ limit: '1mb' }));
+
+  /**
+   * GET /api/health
+   * Verifies backend availability and PostgreSQL connectivity without exposing secrets.
+   */
+  app.get('/api/health', async (_req, res) => {
+    try {
+      await db.execute(sql`SELECT 1`);
+      res.status(200).json({ ok: true, db: 'connected' });
+    } catch {
+      res.status(503).json({ ok: false, db: 'unavailable' });
+    }
+  });
 
   /**
    * POST /api/auth/register

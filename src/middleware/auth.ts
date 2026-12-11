@@ -81,6 +81,35 @@ function hasFirebaseJwtHeader(token: string): boolean {
   }
 }
 
+function getAllowedOriginHosts(req: Request): Set<string> {
+  const hosts = new Set<string>();
+  const directHost = req.get('host');
+  if (directHost) hosts.add(directHost.toLowerCase());
+
+  const forwardedHost = req.get('x-forwarded-host');
+  if (forwardedHost) {
+    for (const part of forwardedHost.split(',')) {
+      const trimmed = part.trim().toLowerCase();
+      if (trimmed) hosts.add(trimmed);
+    }
+  }
+
+  // Allow configured frontend origins (plus the Vercel production proxy domain)
+  const configured =
+    process.env['ALLOWED_ORIGINS'] ?? 'https://trustvault-azure.vercel.app';
+  for (const raw of configured.split(',')) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    try {
+      hosts.add(new URL(trimmed).host.toLowerCase());
+    } catch {
+      hosts.add(trimmed.toLowerCase());
+    }
+  }
+
+  return hosts;
+}
+
 export function validateCookieCsrf(req: Request): boolean {
   if (SAFE_HTTP_METHODS.has(req.method.toUpperCase())) {
     return true;
@@ -90,11 +119,11 @@ export function validateCookieCsrf(req: Request): boolean {
     return false;
   }
 
-  const expectedHost = req.get('host');
+  const allowedHosts = getAllowedOriginHosts(req);
   const origin = req.get('origin');
   if (origin) {
     try {
-      return expectedHost ? new URL(origin).host === expectedHost : false;
+      return allowedHosts.has(new URL(origin).host.toLowerCase());
     } catch {
       return false;
     }
@@ -103,7 +132,7 @@ export function validateCookieCsrf(req: Request): boolean {
   const referer = req.get('referer');
   if (referer) {
     try {
-      return expectedHost ? new URL(referer).host === expectedHost : false;
+      return allowedHosts.has(new URL(referer).host.toLowerCase());
     } catch {
       return false;
     }

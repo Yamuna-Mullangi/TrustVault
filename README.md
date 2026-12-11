@@ -66,9 +66,24 @@ Copy [`.env.example`](.env.example) to `.env` and fill in your values:
 
 ---
 
-## Render Deployment
+## Render + Vercel + PostgreSQL Deployment
 
-- **Build Command**: `npm install && npm run build`
+TrustVault runs as a full-stack service on **Render** (`https://trustvault-nhxh.onrender.com`) connected to **Render PostgreSQL**, with **Vercel** (`https://trustvault-azure.vercel.app`) serving the Vite frontend and proxying `/api/*` directly to Render via [`vercel.json`](vercel.json).
+
+### 1. Render Web Service Settings (`trustvault-nhxh.onrender.com`)
+- **Build Command**: `npm install --include=dev && npm run build`
 - **Start Command**: `npm start`
-- **Environment Variables**: Set `NODE_ENV=production`, `AUTH_SESSION_SECRET`, `FIREBASE_SERVICE_ACCOUNT_JSON`, `SQL_HOST`, `SQL_PORT`, `SQL_USER`, `SQL_PASSWORD`, and `SQL_DB_NAME` in the Render dashboard.
+- **Health Check Path**: `/api/health`
+- **Environment Variables** (see [`render.yaml`](render.yaml)):
+  - `NODE_ENV=production`
+  - `ALLOWED_ORIGINS=https://trustvault-azure.vercel.app`
+  - `AUTH_SESSION_SECRET` (random >= 32-char secret)
+  - `FIREBASE_SERVICE_ACCOUNT_JSON` (single-line Firebase service-account JSON)
+  - `SQL_HOST`, `SQL_PORT` (`5432`), `SQL_USER`, `SQL_PASSWORD`, `SQL_DB_NAME`
 - **TLS**: PostgreSQL connections enforce `ssl: { rejectUnauthorized: true }`, and session cookies set `HttpOnly`, `SameSite=Lax`, and `Secure` in production.
+
+### 2. Vercel Frontend Proxy (`trustvault-azure.vercel.app`)
+- [`vercel.json`](vercel.json) proxies `/api/:path*` to `https://trustvault-nhxh.onrender.com/api/:path*` so session cookies, CSRF validation, and 10 MB uploads go straight to Render without requiring database or Firebase Admin secrets on Vercel.
+
+### 3. Firebase Authorized Domains
+- Add both `trustvault-nhxh.onrender.com` and `trustvault-azure.vercel.app` (plus `localhost` for local dev) under **Firebase Console → Authentication → Settings → Authorized domains**.

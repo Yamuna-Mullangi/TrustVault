@@ -514,11 +514,12 @@ test('HttpOnly session cookie persists session reads and enforces CSRF protectio
     });
   assert.equal(crossOriginRes.status, 403);
 
-  // Cookie-authenticated POST with X-TrustVault-Client: 1 succeeds (201)
+  // Cookie-authenticated POST with proxied Vercel origin + X-TrustVault-Client: 1 succeeds (201)
   const validCookieUpload = await request(app)
     .post('/api/documents')
     .set('Cookie', `${SESSION_COOKIE_NAME}=${cookieToken}`)
     .set('X-TrustVault-Client', '1')
+    .set('Origin', 'https://trustvault-azure.vercel.app')
     .attach('file', Buffer.from('COOKIE UPLOAD OK', 'utf8'), {
       filename: 'cookie.txt',
       contentType: 'text/plain',

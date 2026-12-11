@@ -271,7 +271,7 @@ export function DocumentDetailView({
   // a client-side UX convenience. The real security boundary is enforced on the server
   // in GET /api/documents/:id/content?download=1, which independently runs
   // getDocumentAccess() and returns HTTP 403 for VIEW-only recipients.
-  const showDownloadButton = isOwner || currentUser.role === 'ADMIN' || permission === 'DOWNLOAD';
+  const showDownloadButton = isOwner || permission === 'DOWNLOAD';
 
   return (
     <div className="space-y-6">
@@ -445,20 +445,25 @@ export function DocumentDetailView({
         )}
       </section>
 
-      {/* Owner / Admin Sharing Panel */}
+      {/* Owner / Admin Sharing & Moderation Panel */}
       {canManage && (
         <section className="bg-white border border-slate-200 rounded-xl p-6 lg:p-8 space-y-6">
           <div>
-            <h3 className="text-lg font-semibold text-slate-900">Share access</h3>
+            <h3 className="text-lg font-semibold text-slate-900">
+              {isOwner ? 'Share access' : 'Manage active shares'}
+            </h3>
             <p className="mt-1 text-sm text-slate-500">
-              Grant another registered TrustVault user View or Download access. Re-sharing with a revoked recipient clears their revocation timestamp.
+              {isOwner
+                ? 'Grant another registered TrustVault user View or Download access. Re-sharing with a revoked recipient clears their revocation timestamp.'
+                : 'As an admin, you can inspect and revoke active shares on this document.'}
             </p>
           </div>
 
-          <form
-            onSubmit={handleShareSubmit}
-            className="flex flex-col sm:flex-row items-stretch sm:items-end gap-3"
-          >
+          {isOwner && (
+            <form
+              onSubmit={handleShareSubmit}
+              className="flex flex-col sm:flex-row items-stretch sm:items-end gap-3"
+            >
             <div className="flex-1">
               <label htmlFor="share-email" className="block text-xs font-medium text-slate-700">
                 Recipient email
@@ -497,7 +502,8 @@ export function DocumentDetailView({
               <UserPlus className="w-4 h-4" aria-hidden="true" />
               <span>{shareBusy ? 'Sharing...' : 'Share'}</span>
             </button>
-          </form>
+            </form>
+          )}
 
           {shareFeedback && (
             <div

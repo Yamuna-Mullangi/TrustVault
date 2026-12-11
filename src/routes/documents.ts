@@ -248,7 +248,7 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps = {}): Router {
       }
 
       const isOwner = doc.ownerId === user.id;
-      const canDownload = isOwner || isAdmin || access.permission === 'DOWNLOAD';
+      const canDownload = isOwner || access.permission === 'DOWNLOAD';
 
       if (wantsDownload && !canDownload) {
         res.status(403).json({
@@ -366,6 +366,13 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps = {}): Router {
       if (targetUser.id === check.document.ownerId) {
         res.status(400).json({
           error: 'Cannot share a document with its owner.',
+        });
+        return;
+      }
+
+      if (targetUser.id === user.id && user.id !== check.document.ownerId) {
+        res.status(403).json({
+          error: 'Forbidden: Only the document owner can grant or upgrade your own access.',
         });
         return;
       }

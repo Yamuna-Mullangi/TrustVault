@@ -451,14 +451,42 @@ test('G2: User B gets 404 immediately after revoke, and re-sharing clears revoke
   assert.equal(verifyAuditChain(auditEntries).valid, true);
 });
 
-test('G3: VIEW-only user can access inline content but gets 403 on ?download=1, while Owner & Admin always bypass', async () => {
-  const { app, userB, tokenA, tokenB, tokenAdmin, auditEntries } = createSharingHarness();
+test('G3: VIEW-only user and Admin cannot download unshared/VIEW docs, while Owner always bypasses', async () => {
+  const { app, userB, admin, tokenA, tokenB, tokenAdmin, auditEntries } = createSharingHarness();
   const docId = await uploadSampleDoc(app, tokenA);
 
   await request(app)
     .post(`/api/documents/${docId}/shares`)
     .set('Authorization', `Bearer ${tokenA}`)
     .send({ email: userB.email, permission: 'VIEW' });
+
+  // Unshared Admin cannot view or download private document (404)
+  assert.equal(
+    (await request(app).get(`/api/documents/${docId}/content`).set('Authorization', `Bearer ${tokenAdmin}`)).status,
+    404,
+  );
+
+  // Sharing VIEW-only with Admin restricts Admin to VIEW (403 on ?download=1, and cannot self-upgrade)
+  await request(app)
+    .post(`/api/documents/${docId}/shares`)
+    .set('Authorization', `Bearer ${tokenA}`)
+    .send({ email: admin.email, permission: 'VIEW' });
+
+  const adminViewInline = await request(app)
+    .get(`/api/documents/${docId}/content`)
+    .set('Authorization', `Bearer ${tokenAdmin}`);
+  assert.equal(adminViewInline.status, 200);
+
+  const adminBlockedDownload = await request(app)
+    .get(`/api/documents/${docId}/content?download=1`)
+    .set('Authorization', `Bearer ${tokenAdmin}`);
+  assert.equal(adminBlockedDownload.status, 403);
+
+  const adminSelfUpgrade = await request(app)
+    .post(`/api/documents/${docId}/shares`)
+    .set('Authorization', `Bearer ${tokenAdmin}`)
+    .send({ email: admin.email, permission: 'DOWNLOAD' });
+  assert.equal(adminSelfUpgrade.status, 403);
 
   // VIEW user accesses inline -> 200 (Content-Disposition: inline)
   const inlineRes = await request(app)
@@ -479,13 +507,6 @@ test('G3: VIEW-only user can access inline content but gets 403 on ?download=1, 
     .set('Authorization', `Bearer ${tokenA}`);
   assert.equal(ownerDownload.status, 200);
   assert.match(ownerDownload.headers['content-disposition'], /^attachment;/);
-
-  // Admin always bypasses VIEW restriction on ?download=1 -> 200
-  const adminDownload = await request(app)
-    .get(`/api/documents/${docId}/content?download=1`)
-    .set('Authorization', `Bearer ${tokenAdmin}`);
-  assert.equal(adminDownload.status, 200);
-  assert.match(adminDownload.headers['content-disposition'], /^attachment;/);
 
   // Upgrading User B to DOWNLOAD allows ?download=1 -> 200
   const upgradeRes = await request(app)

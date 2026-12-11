@@ -127,11 +127,30 @@ test('getDocumentAccess: grants DOWNLOAD to owner without querying shares', asyn
   assert.equal(repo.shareQueryCount, 0);
 });
 
-test('getDocumentAccess: grants DOWNLOAD to admin without querying shares', async () => {
-  const repo = createInMemoryRepo([activeDoc], []);
-  const res = await getDocumentAccess(ADMIN_ID, true, DOC_ID, repo);
-  assert.deepEqual(res, { ok: true, permission: 'DOWNLOAD' });
-  assert.equal(repo.shareQueryCount, 0);
+test('getDocumentAccess: denies admin access to unshared private document and enforces VIEW share on admin', async () => {
+  const unsharedRepo = createInMemoryRepo([activeDoc], []);
+  const unsharedRes = await getDocumentAccess(ADMIN_ID, true, DOC_ID, unsharedRepo);
+  assert.deepEqual(unsharedRes, {
+    ok: false,
+    permission: null,
+    reason: 'ACCESS_DENIED',
+  });
+  assert.equal(unsharedRepo.shareQueryCount, 1);
+
+  const viewOnlyAdminRepo = createInMemoryRepo(
+    [activeDoc],
+    [
+      {
+        id: '12121212-1212-4121-8121-121212121212',
+        documentId: DOC_ID,
+        userId: ADMIN_ID,
+        permission: 'VIEW',
+        revokedAt: null,
+      },
+    ],
+  );
+  const sharedRes = await getDocumentAccess(ADMIN_ID, true, DOC_ID, viewOnlyAdminRepo);
+  assert.deepEqual(sharedRes, { ok: true, permission: 'VIEW' });
 });
 
 test('getDocumentAccess: grants active VIEW and DOWNLOAD shares', async () => {

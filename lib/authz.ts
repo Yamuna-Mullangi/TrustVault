@@ -119,13 +119,12 @@ export const drizzleAuthzRepository: AuthzRepository = {
  * Evaluation order (fail-closed):
  * 1. Validate inputs and check whether the document exists and is NOT soft-deleted (`deletedAt IS NULL`).
  * 2. Grant full (`DOWNLOAD`) access if the caller is the document owner.
- * 3. Grant full (`DOWNLOAD`) access if the caller is an admin (`isAdmin === true`).
- * 4. Check for an active share (`revokedAt IS NULL`) for `(docId, userId)` and return its permission (`VIEW` | `DOWNLOAD`).
- * 5. Deny access otherwise.
+ * 3. Check for an active share (`revokedAt IS NULL`) for `(docId, userId)` and return its permission (`VIEW` | `DOWNLOAD`).
+ * 4. Deny access otherwise (even for ADMIN users — documents remain private-by-default and share-scoped).
  */
 export async function getDocumentAccess(
   userId: string,
-  isAdmin: boolean,
+  _isAdmin: boolean,
   docId: string,
   repo: AuthzRepository = drizzleAuthzRepository,
 ): Promise<DocumentAccessResult> {
@@ -151,12 +150,7 @@ export async function getDocumentAccess(
     return { ok: true, permission: 'DOWNLOAD' };
   }
 
-  // 3. Admin check (strict boolean check)
-  if (isAdmin === true) {
-    return { ok: true, permission: 'DOWNLOAD' };
-  }
-
-  // 4. Active share check (`revokedAt IS NULL`)
+  // 3. Active share check (`revokedAt IS NULL`) — enforced equally for USER and ADMIN
   const activeShare = await repo.findActiveShare(docId, userId);
   if (activeShare && activeShare.revokedAt === null) {
     return { ok: true, permission: activeShare.permission };

@@ -8,7 +8,7 @@ This document enumerates the primary OWASP Top 10 and vault-specific threats aga
 
 - **Threat**: An authenticated attacker (`User B`) guesses or obtains the UUID of a private document owned by `User A` and calls `GET /api/documents/:id` or `GET /api/documents/:id/content` directly.
 - **Mitigation**:
-  - `lib/authz.ts` → `getDocumentAccess(userId, isAdmin, docId)`: Central fail-closed server-side authorization function. Validates UUID format, verifies the document exists and is not soft-deleted (`deletedAt IS NULL`), checks ownership (`ownerId === userId`), checks strict boolean `isAdmin === true`, and queries `shares` with `isNull(shares.revokedAt)`.
+  - `lib/authz.ts` → `getDocumentAccess(userId, _isAdmin, docId)`: Central fail-closed server-side authorization function. Validates UUID format, verifies the document exists and is not soft-deleted (`deletedAt IS NULL`), checks ownership (`ownerId === userId`), and queries `shares` with `isNull(shares.revokedAt)`. Even `ADMIN` users cannot read unshared private documents.
   - `src/routes/documents.ts` → `GET /api/documents/:id` and `GET /api/documents/:id/content`: Both invoke `getDocumentAccess()` and return **HTTP `404 Not Found`** whenever `ok: false` so attackers cannot distinguish unauthorized document IDs from non-existent IDs (anti-enumeration).
   - `src/db/schema.ts` → UUID primary keys (`uuid('id').defaultRandom()`) eliminate sequential ID guessing.
 - **Proof Tests**:
@@ -37,11 +37,11 @@ This document enumerates the primary OWASP Top 10 and vault-specific threats aga
 - **Threat B (Recipient Mutating Owner Document, G4)**: A shared recipient (even with `DOWNLOAD` permission) calls `POST /api/documents/:id/shares`, `DELETE /api/documents/:id/shares/:userId`, `GET /api/documents/:id/shares`, or `DELETE /api/documents/:id`.
 - **Threat C (Self-Registration as Admin)**: An attacker passes `{ role: "ADMIN" }` during `POST /api/auth/register`.
 - **Mitigation**:
-  - `src/routes/documents.ts` → `GET /api/documents/:id/content`: Evaluates `canDownload = isOwner || isAdmin || access.permission === 'DOWNLOAD'` on the server and returns **HTTP `403 Forbidden`** when `?download=1` is requested by a `VIEW`-only recipient. (`src/components/DocumentDetailView.tsx` hides the Download button solely for UX.)
-  - `lib/authz.ts` → `requireOwnerOrAdmin(userId, isAdmin, docId)`: Enforced on all mutation endpoints (`POST /:id/shares`, `DELETE /:id/shares/:userId`, `GET /:id/shares`, `DELETE /:id`); never queries `shares` and rejects any non-owner/non-admin with **HTTP `403 Forbidden`**.
+  - `src/routes/documents.ts` → `GET /api/documents/:id/content`: Evaluates `canDownload = isOwner || access.permission === 'DOWNLOAD'` on the server and returns **HTTP `403 Forbidden`** when `?download=1` is requested by any `VIEW`-only recipient (including `ADMIN`). (`src/components/DocumentDetailView.tsx` hides the Download button solely for UX.)
+  - `lib/authz.ts` → `requireOwnerOrAdmin(userId, isAdmin, docId)`: Enforced on all mutation endpoints (`POST /:id/shares`, `DELETE /:id/shares/:userId`, `GET /:id/shares`, `DELETE /:id`); never queries `shares` and rejects any non-owner/non-admin with **HTTP `403 Forbidden`**. Additionally, `POST /:id/shares` blocks non-owner Admins from granting or upgrading shares to themselves (`403`).
   - `src/app.ts` → `POST /api/auth/register`: Hardcodes `role: 'USER'` and ignores any client-supplied `role` field.
 - **Proof Tests**:
-  - `tests/sharing.integration.test.ts` → `G3: VIEW-only user can access inline content but gets 403 on ?download=1, while Owner & Admin always bypass`
+  - `tests/sharing.integration.test.ts` → `G3: VIEW-only user and Admin cannot download unshared/VIEW docs, while Owner always bypasses`
   - `tests/sharing.integration.test.ts` → `G4: User B (even with active DOWNLOAD share) cannot share, revoke, list shares, or delete User A document (403)`
   - `tests/security.e2e.test.ts` → `ATTACK 2: Privilege Escalation`
 

@@ -423,7 +423,11 @@ export function DocumentDetailView({
 
             {preview.kind === 'pdf' && preview.objectUrl && (
               <iframe
-                src={preview.objectUrl}
+                src={
+                  showDownloadButton
+                    ? preview.objectUrl
+                    : `${preview.objectUrl}#toolbar=0&navpanes=0`
+                }
                 title={`Preview of ${doc.filename}`}
                 className="w-full h-[540px] rounded-lg border border-slate-200 bg-slate-50"
               />

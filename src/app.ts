@@ -13,6 +13,7 @@ import {
 } from './middleware/auth.ts';
 import {
   authenticateCredentials,
+  type CredentialsAuthResult,
   DEFAULT_SESSION_TTL_SECONDS,
   hashPassword,
   normalizeEmail,
@@ -29,11 +30,30 @@ import type { AuthzRepository } from '../lib/authz.ts';
 import type { DocumentsRepository } from '../lib/documents.ts';
 import { createDocumentsRouter } from './routes/documents.ts';
 
+export interface CredentialsAuthRepository {
+  authenticate(email: string, password: string): Promise<CredentialsAuthResult>;
+  recordLoginAudit(
+    actorId: string,
+    action: 'USER_LOGIN' | 'USER_LOGIN_FAILED',
+    metadata: Record<string, unknown>,
+  ): Promise<void>;
+}
+
+const drizzleCredentialsAuthRepo: CredentialsAuthRepository = {
+  authenticate: authenticateCredentials,
+  async recordLoginAudit(actorId, action, metadata) {
+    await db.transaction(async (tx) => {
+      await writeAuditLog(tx, actorId, action, null, metadata);
+    });
+  },
+};
+
 export interface AppDeps {
   authMiddlewareDeps?: AuthMiddlewareDeps;
   authzRepo?: AuthzRepository;
   documentsRepo?: DocumentsRepository;
   auditRepo?: AuditRepository;
+  credentialsAuthRepo?: CredentialsAuthRepository;
 }
 
 function getSessionCookieOptions(req: express.Request) {
@@ -56,6 +76,8 @@ export function createApp(deps: AppDeps = {}): Express {
   app.set('trust proxy', 1);
   const requireAuth = createRequireAuth(deps.authMiddlewareDeps);
   const auditRepo = deps.auditRepo ?? drizzleAuditRepository;
+  const credentialsAuthRepo =
+    deps.credentialsAuthRepo ?? drizzleCredentialsAuthRepo;
 
   app.use(express.json({ limit: '1mb' }));
 
@@ -175,25 +197,28 @@ export function createApp(deps: AppDeps = {}): Express {
     }
 
     try {
-      const { user, existingUserId } = await authenticateCredentials(email, password);
+      const { user, existingUserId } = await credentialsAuthRepo.authenticate(
+        email,
+        password,
+      );
 
       if (!user) {
         if (existingUserId) {
-          await db.transaction(async (tx) => {
-            await writeAuditLog(tx, existingUserId, 'USER_LOGIN_FAILED', null, {
+          await credentialsAuthRepo.recordLoginAudit(
+            existingUserId,
+            'USER_LOGIN_FAILED',
+            {
               authProvider: 'credentials',
               reason: 'INVALID_PASSWORD',
-            });
-          });
+            },
+          );
         }
         res.status(401).json({ error: 'Invalid email or password.' });
         return;
       }
 
-      await db.transaction(async (tx) => {
-        await writeAuditLog(tx, user.id, 'USER_LOGIN', null, {
-          authProvider: 'credentials',
-        });
+      await credentialsAuthRepo.recordLoginAudit(user.id, 'USER_LOGIN', {
+        authProvider: 'credentials',
       });
 
       const token = signSessionToken(user);

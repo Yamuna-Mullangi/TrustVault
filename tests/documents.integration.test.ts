@@ -191,7 +191,7 @@ function createTestHarness() {
 
     async recordAccessAudit(
       actorId: string,
-      action: 'VIEW' | 'DOWNLOAD',
+      action: 'VIEW' | 'VIEW_METADATA' | 'DOWNLOAD',
       docId: string,
       metadata: Record<string, unknown>,
     ): Promise<void> {
@@ -376,14 +376,14 @@ test('Active Share grants scoped access with non-owner VIEW audit log, and revok
   assert.equal(listB.body.shared[0].id, docId);
   assert.equal(listB.body.shared[0].permission, 'VIEW');
 
-  // User B fetches metadata -> 200 AND writes VIEW audit log (non-owner)
+  // User B fetches metadata -> 200 AND writes VIEW_METADATA audit log (distinct from file VIEW)
   const metaB = await request(app)
     .get(`/api/documents/${docId}`)
     .set('Authorization', `Bearer ${tokenB}`);
   assert.equal(metaB.status, 200);
   assert.equal(metaB.body.isOwner, false);
   assert.equal(metaB.body.permission, 'VIEW');
-  assert.equal(auditEntries[auditEntries.length - 1].action, 'VIEW');
+  assert.equal(auditEntries[auditEntries.length - 1].action, 'VIEW_METADATA');
   assert.equal(auditEntries[auditEntries.length - 1].actorId, userB.id);
 
   // User B with VIEW-only share cannot invoke download mode (403)

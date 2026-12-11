@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import request from 'supertest';
 import type { DecodedIdToken } from 'firebase-admin/auth';
-import { createApp } from '../src/app.ts';
-import { signSessionToken, type SessionUser } from '../lib/auth.ts';
+import { createApp, type CredentialsAuthRepository } from '../src/app.ts';
+import { hashPassword, signSessionToken, verifyPassword, type SessionUser } from '../lib/auth.ts';
 import {
   computeAuditHash,
+  verifyAuditChain,
   type AuditChainEntry,
 } from '../lib/audit.ts';
 import type {
@@ -342,7 +343,7 @@ function createFirebaseTestHarness() {
     documentsRepo,
   });
 
-  return { app, alice, bob };
+  return { app, alice, bob, auditEntries };
 }
 
 test('parseFirebaseServiceAccountJson unescapes private_key newlines and rejects invalid JSON', () => {
@@ -534,4 +535,387 @@ test('HttpOnly session cookie persists session reads and enforces CSRF protectio
   assert.equal(logoutRes.status, 200);
   const setCookieHeader = logoutRes.headers['set-cookie']?.[0] ?? '';
   assert.match(setCookieHeader, new RegExp(`${SESSION_COOKIE_NAME}=;`));
+});
+
+test('Google sign-in records exactly one USER_LOGIN per new sign-in, separates registration, and ignores refreshes/retries', async () => {
+  const auditEntries: AuditChainEntry[] = [];
+  let nowSec = 1_797_000_000;
+
+  const usersByUid = new Map<string, SessionUser>();
+  const usersById = new Map<string, SessionUser>();
+
+  function appendAudit(
+    actorId: string | null,
+    action: string,
+    documentId: string | null,
+    metadata: Record<string, unknown> | null,
+  ) {
+    const prevHash =
+      auditEntries.length > 0 ? auditEntries[auditEntries.length - 1].hash : null;
+    const createdAt = new Date(nowSec * 1000 + auditEntries.length * 10);
+    const hash = computeAuditHash({
+      prevHash,
+      actorId,
+      action,
+      documentId,
+      metadata,
+      createdAt,
+    });
+    auditEntries.push({
+      id: crypto.randomUUID(),
+      seq: auditEntries.length + 1,
+      actorId,
+      action,
+      documentId,
+      metadata,
+      createdAt,
+      hash,
+      prevHash,
+    });
+  }
+
+  const tokens = new Map<string, DecodedIdToken>([
+    [
+      'fb-new-user-session1',
+      {
+        uid: 'uid-carol',
+        email: 'carol@trustvault.test',
+        name: 'Carol',
+        email_verified: true,
+        auth_time: nowSec,
+        iat: nowSec,
+        firebase: { sign_in_provider: 'google.com', identities: {} },
+      } as unknown as DecodedIdToken,
+    ],
+    [
+      'fb-returning-user-session2',
+      {
+        uid: 'uid-carol',
+        email: 'carol@trustvault.test',
+        name: 'Carol',
+        email_verified: true,
+        auth_time: nowSec + 100,
+        iat: nowSec + 100,
+        firebase: { sign_in_provider: 'google.com', identities: {} },
+      } as unknown as DecodedIdToken,
+    ],
+    [
+      'fb-returning-user-refreshed-token',
+      {
+        uid: 'uid-carol',
+        email: 'carol@trustvault.test',
+        name: 'Carol',
+        email_verified: true,
+        auth_time: nowSec + 100,
+        iat: nowSec + 3700,
+        firebase: { sign_in_provider: 'google.com', identities: {} },
+      } as unknown as DecodedIdToken,
+    ],
+    [
+      'fb-returning-user-session3',
+      {
+        uid: 'uid-carol',
+        email: 'carol@trustvault.test',
+        name: 'Carol',
+        email_verified: true,
+        auth_time: nowSec + 4000,
+        iat: nowSec + 4000,
+        firebase: { sign_in_provider: 'google.com', identities: {} },
+      } as unknown as DecodedIdToken,
+    ],
+  ]);
+
+  const documentsRepo: DocumentsRepository = {
+    async createDocumentWithAudit() {
+      throw new Error('Not used');
+    },
+    async listAccessibleDocuments() {
+      return { owned: [], shared: [], documents: [] };
+    },
+    async getDocumentMetadata() {
+      return null;
+    },
+    async getDocumentContent() {
+      return null;
+    },
+    async recordAccessAudit() {},
+    async findUserByEmail() {
+      return null;
+    },
+    async listActiveShares() {
+      return [];
+    },
+    async upsertShareWithAudit() {
+      throw new Error('Not used');
+    },
+    async revokeShareWithAudit() {
+      return null;
+    },
+    async softDeleteDocumentWithAudit() {
+      return null;
+    },
+  };
+
+  const app = createApp({
+    authMiddlewareDeps: {
+      nowSeconds: () => nowSec,
+      findUserById: async (id) => usersById.get(id) ?? null,
+      verifyFirebaseToken: async (token) => {
+        const decoded = tokens.get(token);
+        if (!decoded) throw new Error('Invalid token');
+        return decoded;
+      },
+      syncFirebaseUser: async (uid, email, name, _emailVerified, authTime) => {
+        const existing = usersByUid.get(uid);
+        if (existing) {
+          return { user: existing, isNewUser: false };
+        }
+        const created: SessionUser = {
+          id: crypto.randomUUID(),
+          email,
+          name,
+          role: 'USER',
+        };
+        usersByUid.set(uid, created);
+        usersById.set(created.id, created);
+        appendAudit(created.id, 'USER_REGISTERED', null, {
+          authProvider: 'firebase',
+          email: created.email,
+          ...(typeof authTime === 'number' ? { authTime } : {}),
+        });
+        return { user: created, isNewUser: true };
+      },
+      recordFirebaseLogin: async ({ userId, authTime, signInProvider }) => {
+        const exists = auditEntries.some(
+          (entry) =>
+            entry.actorId === userId &&
+            (entry.action === 'USER_LOGIN' || entry.action === 'USER_REGISTERED') &&
+            entry.documentId === null &&
+            entry.metadata?.['authProvider'] === 'firebase' &&
+            entry.metadata?.['authTime'] === authTime,
+        );
+        if (exists) {
+          return false;
+        }
+        appendAudit(userId, 'USER_LOGIN', null, {
+          authProvider: 'firebase',
+          authTime,
+          ...(signInProvider ? { signInProvider } : {}),
+        });
+        return true;
+      },
+    },
+    documentsRepo,
+  });
+
+  // 1. First-time Google sign-in + concurrent repeat /api/auth/session -> only USER_REGISTERED
+  const [firstA, firstB] = await Promise.all([
+    request(app).get('/api/auth/session').set('Authorization', 'Bearer fb-new-user-session1'),
+    request(app).get('/api/auth/session').set('Authorization', 'Bearer fb-new-user-session1'),
+  ]);
+  assert.equal(firstA.status, 200);
+  assert.equal(firstB.status, 200);
+  const carolId = firstA.body.session.user.id as string;
+
+  assert.equal(auditEntries.length, 1);
+  assert.equal(auditEntries[0].action, 'USER_REGISTERED');
+  assert.equal(auditEntries[0].actorId, carolId);
+  assert.equal(auditEntries[0].documentId, null);
+  assert.ok(auditEntries[0].createdAt instanceof Date);
+
+  // 2. Returning Google sign-in (new auth_time) with retry -> exactly ONE USER_LOGIN
+  nowSec += 100;
+  const retry1 = await request(app)
+    .get('/api/auth/session')
+    .set('Authorization', 'Bearer fb-returning-user-session2');
+  const retry2 = await request(app)
+    .get('/api/auth/session')
+    .set('Authorization', 'Bearer fb-returning-user-session2');
+  assert.equal(retry1.status, 200);
+  assert.equal(retry2.status, 200);
+
+  // Normal authenticated API call does not create extra login events
+  const docsCall = await request(app)
+    .get('/api/documents')
+    .set('Authorization', 'Bearer fb-returning-user-session2');
+  assert.equal(docsCall.status, 200);
+
+  // Refreshed ID token 1 hour later + page refresh -> no extra USER_LOGIN
+  nowSec += 3600;
+  const refreshedCall = await request(app)
+    .get('/api/auth/session')
+    .set('Authorization', 'Bearer fb-returning-user-refreshed-token');
+  assert.equal(refreshedCall.status, 200);
+
+  const loginsAfterSession2 = auditEntries.filter((e) => e.action === 'USER_LOGIN');
+  assert.equal(loginsAfterSession2.length, 1);
+  assert.equal(loginsAfterSession2[0].actorId, carolId);
+  assert.equal(loginsAfterSession2[0].documentId, null);
+  assert.ok(loginsAfterSession2[0].createdAt instanceof Date);
+
+  // 3. A brand-new Google sign-in (new auth_time) records one additional USER_LOGIN
+  nowSec += 300; // nowSec = base + 4000
+  const session3 = await request(app)
+    .get('/api/auth/session')
+    .set('Authorization', 'Bearer fb-returning-user-session3');
+  assert.equal(session3.status, 200);
+
+  const loginsAfterSession3 = auditEntries.filter((e) => e.action === 'USER_LOGIN');
+  assert.equal(loginsAfterSession3.length, 2);
+  assert.equal(loginsAfterSession3[1].actorId, carolId);
+  assert.equal(loginsAfterSession3[1].documentId, null);
+  assert.equal(verifyAuditChain(auditEntries).valid, true);
+});
+
+test('Password login writes USER_LOGIN with verified user, server timestamp, null documentId, and valid chain', async () => {
+  const passwordHash = await hashPassword('CorrectPass123!');
+  const user: SessionUser = {
+    id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+    email: 'dave@trustvault.test',
+    name: 'Dave',
+    role: 'USER',
+  };
+  const auditEntries: AuditChainEntry[] = [];
+
+  const credentialsAuthRepo: CredentialsAuthRepository = {
+    async authenticate(email, password) {
+      if (email !== user.email) {
+        return { user: null, existingUserId: null };
+      }
+      const ok = await verifyPassword(password, passwordHash);
+      return ok ? { user, existingUserId: user.id } : { user: null, existingUserId: user.id };
+    },
+    async recordLoginAudit(actorId, action, metadata) {
+      const prevHash =
+        auditEntries.length > 0 ? auditEntries[auditEntries.length - 1].hash : null;
+      const createdAt = new Date();
+      const hash = computeAuditHash({
+        prevHash,
+        actorId,
+        action,
+        documentId: null,
+        metadata,
+        createdAt,
+      });
+      auditEntries.push({
+        id: crypto.randomUUID(),
+        seq: auditEntries.length + 1,
+        actorId,
+        action,
+        documentId: null,
+        metadata,
+        createdAt,
+        hash,
+        prevHash,
+      });
+    },
+  };
+
+  const app = createApp({ credentialsAuthRepo });
+
+  const badLogin = await request(app)
+    .post('/api/auth/login')
+    .send({ email: user.email, password: 'WrongPassword!' });
+  assert.equal(badLogin.status, 401);
+  assert.equal(auditEntries.length, 1);
+  assert.equal(auditEntries[0].action, 'USER_LOGIN_FAILED');
+
+  const okLogin = await request(app)
+    .post('/api/auth/login')
+    .send({ email: user.email, password: 'CorrectPass123!' });
+  assert.equal(okLogin.status, 200);
+  assert.ok(okLogin.body.token);
+
+  assert.equal(auditEntries.length, 2);
+  assert.equal(auditEntries[1].action, 'USER_LOGIN');
+  assert.equal(auditEntries[1].actorId, user.id);
+  assert.equal(auditEntries[1].documentId, null);
+  assert.equal(auditEntries[1].metadata?.['authProvider'], 'credentials');
+  assert.ok(auditEntries[1].createdAt instanceof Date);
+  assert.equal(verifyAuditChain(auditEntries).valid, true);
+});
+
+test('Shared-document flow produces VIEW_METADATA on metadata, one VIEW per preview, DOWNLOAD on download, and zero entries on denied requests', async () => {
+  const { app, alice, bob, auditEntries } = createFirebaseTestHarness();
+
+  // Alice uploads a document -> 1 UPLOAD
+  const uploadRes = await request(app)
+    .post('/api/documents')
+    .set('Authorization', 'Bearer firebase-alice-token')
+    .attach('file', Buffer.from('SHARED CONTENT', 'utf8'), {
+      filename: 'shared.txt',
+      contentType: 'text/plain',
+    });
+  assert.equal(uploadRes.status, 201);
+  const docId = uploadRes.body.document.id as string;
+
+  // Denied unshared request -> 404, zero audit entries added
+  const beforeUnsharedCount = auditEntries.length;
+  const deniedUnshared = await request(app)
+    .get(`/api/documents/${docId}/content`)
+    .set('Authorization', 'Bearer firebase-bob-token');
+  assert.equal(deniedUnshared.status, 404);
+  assert.equal(auditEntries.length, beforeUnsharedCount);
+
+  // Alice shares VIEW-only with Bob -> 1 SHARE
+  const shareView = await request(app)
+    .post(`/api/documents/${docId}/shares`)
+    .set('Authorization', 'Bearer firebase-alice-token')
+    .send({ email: bob.email, permission: 'VIEW' });
+  assert.equal(shareView.status, 201);
+
+  // Bob opens Document Details (metadata) -> 1 VIEW_METADATA
+  const metaRes = await request(app)
+    .get(`/api/documents/${docId}`)
+    .set('Authorization', 'Bearer firebase-bob-token');
+  assert.equal(metaRes.status, 200);
+
+  // Bob previews file inline -> exactly 1 VIEW (not 2)
+  const viewRes = await request(app)
+    .get(`/api/documents/${docId}/content`)
+    .set('Authorization', 'Bearer firebase-bob-token');
+  assert.equal(viewRes.status, 200);
+
+  // Bob attempts download with VIEW-only -> 403, zero audit entries added
+  const countBeforeDeniedDownload = auditEntries.length;
+  const deniedDownload = await request(app)
+    .get(`/api/documents/${docId}/content?download=1`)
+    .set('Authorization', 'Bearer firebase-bob-token');
+  assert.equal(deniedDownload.status, 403);
+  assert.equal(auditEntries.length, countBeforeDeniedDownload);
+
+  // Alice upgrades Bob to DOWNLOAD -> 1 SHARE
+  const shareDownload = await request(app)
+    .post(`/api/documents/${docId}/shares`)
+    .set('Authorization', 'Bearer firebase-alice-token')
+    .send({ email: bob.email, permission: 'DOWNLOAD' });
+  assert.equal(shareDownload.status, 200);
+
+  // Bob downloads file -> 1 DOWNLOAD
+  const dlRes = await request(app)
+    .get(`/api/documents/${docId}/content?download=1`)
+    .set('Authorization', 'Bearer firebase-bob-token');
+  assert.equal(dlRes.status, 200);
+
+  assert.deepEqual(
+    auditEntries.map((e) => e.action),
+    ['UPLOAD', 'SHARE', 'VIEW_METADATA', 'VIEW', 'SHARE', 'DOWNLOAD'],
+  );
+
+  const viewMetaEntry = auditEntries[2];
+  assert.equal(viewMetaEntry.actorId, bob.id);
+  assert.equal(viewMetaEntry.documentId, docId);
+  assert.ok(viewMetaEntry.createdAt instanceof Date);
+
+  const viewFileEntry = auditEntries[3];
+  assert.equal(viewFileEntry.actorId, bob.id);
+  assert.equal(viewFileEntry.documentId, docId);
+  assert.ok(viewFileEntry.createdAt instanceof Date);
+
+  const downloadEntry = auditEntries[5];
+  assert.equal(downloadEntry.actorId, bob.id);
+  assert.equal(downloadEntry.documentId, docId);
+  assert.ok(downloadEntry.createdAt instanceof Date);
+
+  assert.equal(verifyAuditChain(auditEntries).valid, true);
 });

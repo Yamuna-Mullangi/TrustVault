@@ -164,7 +164,8 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps = {}): Router {
   /**
    * GET /api/documents/:id
    * Runs central `getDocumentAccess()`. Returns 404 when denied (preventing ID enumeration).
-   * Writes a transactional `VIEW` audit log ONLY when the caller is not the owner.
+   * Writes a transactional `VIEW_METADATA` audit log ONLY when the caller is not the owner,
+   * keeping metadata inspection distinct from file content `VIEW` events.
    */
   router.get('/:id', requireAuth, async (req: AuthRequest, res) => {
     const user = req.session?.user;
@@ -196,7 +197,7 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps = {}): Router {
 
       const isOwner = metadata.ownerId === user.id;
       if (!isOwner) {
-        await documentsRepo.recordAccessAudit(user.id, 'VIEW', metadata.id, {
+        await documentsRepo.recordAccessAudit(user.id, 'VIEW_METADATA', metadata.id, {
           resource: 'metadata',
           permission: access.permission,
         });

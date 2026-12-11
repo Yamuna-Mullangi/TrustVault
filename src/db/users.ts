@@ -1,15 +1,22 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { writeAuditLog } from '../../lib/audit.ts';
 import { db } from './index.ts';
-import { users, type User, type UserRole } from './schema.ts';
+import { auditLogs, users, type User, type UserRole } from './schema.ts';
 
 const INITIAL_ADMIN_EMAIL = 'mullangiyamuna@gmail.com';
 
 export class EmailAccountConflictError extends Error {
-  constructor(message = 'An account with this email already exists using a different sign-in method.') {
+  constructor(
+    message = 'An account with this email already exists using a different sign-in method.',
+  ) {
     super(message);
     this.name = 'EmailAccountConflictError';
   }
+}
+
+export interface SyncedUserResult {
+  user: User;
+  isNewUser: boolean;
 }
 
 export async function getOrCreateUser(
@@ -17,7 +24,8 @@ export async function getOrCreateUser(
   email: string,
   name?: string | null,
   emailVerified: boolean = false,
-): Promise<User> {
+  authTime?: number,
+): Promise<SyncedUserResult> {
   const normalizedEmail = email.trim().toLowerCase();
   const shouldBeInitialAdmin =
     emailVerified && normalizedEmail === INITIAL_ADMIN_EMAIL;
@@ -25,6 +33,11 @@ export async function getOrCreateUser(
 
   try {
     return await db.transaction(async (tx) => {
+      // Serialize concurrent sign-in requests for the same Firebase UID
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(hashtext(${`fb_user:${uid}`}))`,
+      );
+
       const existingByUid = await tx
         .select()
         .from(users)
@@ -42,7 +55,7 @@ export async function getOrCreateUser(
           })
           .where(eq(users.id, existingByUid[0].id))
           .returning();
-        return updated[0];
+        return { user: updated[0], isNewUser: false };
       }
 
       const existingByEmail = await tx
@@ -73,9 +86,10 @@ export async function getOrCreateUser(
       await writeAuditLog(tx, created.id, 'USER_REGISTERED', null, {
         authProvider: 'firebase',
         email: created.email,
+        ...(typeof authTime === 'number' ? { authTime } : {}),
       });
 
-      return created;
+      return { user: created, isNewUser: true };
     });
   } catch (error) {
     if (error instanceof EmailAccountConflictError) {
@@ -85,6 +99,53 @@ export async function getOrCreateUser(
     throw new Error('Database query failed. Please try again later.', {
       cause: error,
     });
+  }
+}
+
+/**
+ * Records at most one `USER_LOGIN` audit entry per `(userId, authTime)` for
+ * Firebase-authenticated sign-ins, using a transaction-scoped PostgreSQL
+ * advisory lock so concurrent session checks or client retries cannot duplicate it.
+ */
+export async function recordFirebaseLoginIfNew(input: {
+  userId: string;
+  authTime: number;
+  signInProvider?: string | null;
+}): Promise<boolean> {
+  try {
+    return await db.transaction(async (tx) => {
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(hashtext(${`fb_login:${input.userId}`}))`,
+      );
+
+      const existing = await tx
+        .select({ id: auditLogs.id })
+        .from(auditLogs)
+        .where(
+          and(
+            eq(auditLogs.actorId, input.userId),
+            inArray(auditLogs.action, ['USER_LOGIN', 'USER_REGISTERED']),
+            sql`${auditLogs.documentId} IS NULL`,
+            sql`${auditLogs.metadata}->>'authProvider' = 'firebase'`,
+            sql`${auditLogs.metadata}->>'authTime' = ${String(input.authTime)}`,
+          ),
+        )
+        .limit(1);
+
+      if (existing[0]) {
+        return false;
+      }
+
+      await writeAuditLog(tx, input.userId, 'USER_LOGIN', null, {
+        authProvider: 'firebase',
+        authTime: input.authTime,
+        ...(input.signInProvider ? { signInProvider: input.signInProvider } : {}),
+      });
+      return true;
+    });
+  } catch (error) {
+    console.error('Failed to record Firebase login audit entry:', error);
+    throw new Error('Failed to record login audit entry.', { cause: error });
   }
 }
 

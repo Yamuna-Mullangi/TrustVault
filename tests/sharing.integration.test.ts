@@ -201,7 +201,7 @@ function createSharingHarness() {
 
     async recordAccessAudit(
       actorId: string,
-      action: 'VIEW' | 'DOWNLOAD',
+      action: 'VIEW' | 'VIEW_METADATA' | 'DOWNLOAD',
       docId: string,
       metadata: Record<string, unknown>,
     ): Promise<void> {
@@ -437,16 +437,16 @@ test('G2: User B gets 404 immediately after revoke, and re-sharing clears revoke
   assert.equal(metaRestored.status, 200);
   assert.equal(metaRestored.body.permission, 'DOWNLOAD');
 
-  // Verify audit trail captured SHARE -> VIEW -> VIEW -> REVOKE -> SHARE -> VIEW with valid hash chain
+  // Verify audit trail captured SHARE -> VIEW_METADATA -> VIEW -> REVOKE -> SHARE -> VIEW_METADATA with valid hash chain
   const actions = auditEntries.map((e) => e.action);
   assert.deepEqual(actions, [
     'UPLOAD',
     'SHARE',
-    'VIEW',
+    'VIEW_METADATA',
     'VIEW',
     'REVOKE',
     'SHARE',
-    'VIEW',
+    'VIEW_METADATA',
   ]);
   assert.equal(verifyAuditChain(auditEntries).valid, true);
 });

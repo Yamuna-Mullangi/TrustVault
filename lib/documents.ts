@@ -82,7 +82,7 @@ export interface DocumentsRepository {
   getDocumentContent(docId: string): Promise<DocumentContentRecord | null>;
   recordAccessAudit(
     actorId: string,
-    action: 'VIEW' | 'DOWNLOAD',
+    action: 'VIEW' | 'VIEW_METADATA' | 'DOWNLOAD',
     docId: string,
     metadata: Record<string, unknown>,
   ): Promise<void>;
@@ -359,7 +359,7 @@ export const drizzleDocumentsRepository: DocumentsRepository = {
 
   async recordAccessAudit(
     actorId: string,
-    action: 'VIEW' | 'DOWNLOAD',
+    action: 'VIEW' | 'VIEW_METADATA' | 'DOWNLOAD',
     docId: string,
     metadata: Record<string, unknown>,
   ): Promise<void> {

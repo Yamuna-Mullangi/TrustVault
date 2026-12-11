@@ -8,6 +8,7 @@ import {
   EmailAccountConflictError,
   findUserById,
   getOrCreateUser,
+  recordFirebaseLoginIfNew,
 } from '../db/users.ts';
 import {
   verifySessionToken,
@@ -17,6 +18,7 @@ import {
 
 export const SESSION_COOKIE_NAME = 'tv_session';
 export const CSRF_CLIENT_HEADER = 'x-trustvault-client';
+export const FIREBASE_LOGIN_MAX_AGE_SECONDS = 300;
 
 const SAFE_HTTP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -24,6 +26,10 @@ export interface AuthRequest extends Request {
   user?: DecodedIdToken;
   session?: AuthSession;
 }
+
+export type SyncedFirebaseUser =
+  | SessionUser
+  | { user: SessionUser; isNewUser: boolean };
 
 export interface AuthMiddlewareDeps {
   findUserById?: (id: string) => Promise<SessionUser | null>;
@@ -33,7 +39,14 @@ export interface AuthMiddlewareDeps {
     email: string,
     name: string | null,
     emailVerified: boolean,
-  ) => Promise<SessionUser>;
+    authTime?: number,
+  ) => Promise<SyncedFirebaseUser>;
+  recordFirebaseLogin?: (input: {
+    userId: string;
+    authTime: number;
+    signInProvider?: string | null;
+  }) => Promise<boolean>;
+  nowSeconds?: () => number;
 }
 
 export function parseCookieValue(
@@ -141,6 +154,42 @@ export function validateCookieCsrf(req: Request): boolean {
   return true;
 }
 
+function normalizeSyncedResult(synced: SyncedFirebaseUser): {
+  user: SessionUser;
+  isNewUser: boolean;
+} {
+  if ('user' in synced) {
+    return synced;
+  }
+  return { user: synced, isNewUser: false };
+}
+
+/**
+ * Verifies that a Firebase ID token was freshly issued for a new interactive
+ * sign-in rather than an automatic 1-hour token refresh or stale cached token.
+ */
+export function isFreshFirebaseSignIn(
+  decoded: DecodedIdToken,
+  nowSeconds: number = Math.floor(Date.now() / 1000),
+): decoded is DecodedIdToken & { auth_time: number } {
+  if (typeof decoded.auth_time !== 'number' || !Number.isFinite(decoded.auth_time)) {
+    return false;
+  }
+  if (
+    decoded.auth_time < nowSeconds - FIREBASE_LOGIN_MAX_AGE_SECONDS ||
+    decoded.auth_time > nowSeconds + 60
+  ) {
+    return false;
+  }
+  if (typeof decoded.iat === 'number' && Number.isFinite(decoded.iat)) {
+    const iatOffset = decoded.iat - decoded.auth_time;
+    if (iatOffset < 0 || iatOffset > FIREBASE_LOGIN_MAX_AGE_SECONDS) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Factory creating the `requireAuth` middleware.
  *
@@ -160,8 +209,17 @@ export function createRequireAuth(deps: AuthMiddlewareDeps = {}): RequestHandler
   const verifyFirebase = deps.verifyFirebaseToken ?? verifyFirebaseIdToken;
   const syncFirebase =
     deps.syncFirebaseUser ??
-    ((uid: string, email: string, name: string | null, emailVerified: boolean) =>
-      getOrCreateUser(uid, email, name, emailVerified));
+    ((
+      uid: string,
+      email: string,
+      name: string | null,
+      emailVerified: boolean,
+      authTime?: number,
+    ) => getOrCreateUser(uid, email, name, emailVerified, authTime));
+  const recordFirebaseLogin =
+    deps.recordFirebaseLogin ??
+    (deps.syncFirebaseUser ? undefined : recordFirebaseLoginIfNew);
+  const getNowSeconds = deps.nowSeconds ?? (() => Math.floor(Date.now() / 1000));
 
   return async (
     req: AuthRequest,
@@ -235,21 +293,62 @@ export function createRequireAuth(deps: AuthMiddlewareDeps = {}): RequestHandler
     }
 
     // 2. Verify Firebase Auth ID token via Firebase Admin SDK
+    let decoded: DecodedIdToken;
     try {
-      const decoded = await verifyFirebase(bearerToken);
+      decoded = await verifyFirebase(bearerToken);
       req.user = decoded;
-
-      if (!decoded.email) {
-        res.status(401).json({ error: 'Unauthorized: Account email is required' });
+    } catch (error) {
+      if (error instanceof FirebaseAdminConfigError) {
+        console.error('Firebase Admin SDK configuration error:', error.message);
+        res.status(503).json({ error: error.message });
         return;
       }
+      console.error('Error verifying authentication token:', error);
+      res.status(401).json({ error: 'Unauthorized: Invalid token' });
+      return;
+    }
 
-      const dbUser = await syncFirebase(
+    if (!decoded.email) {
+      res.status(401).json({ error: 'Unauthorized: Account email is required' });
+      return;
+    }
+
+    // 3. Synchronize PostgreSQL user and record at most one USER_LOGIN per new sign-in
+    try {
+      const authTime =
+        typeof decoded.auth_time === 'number' && Number.isFinite(decoded.auth_time)
+          ? decoded.auth_time
+          : undefined;
+      const synced = await syncFirebase(
         decoded.uid,
         decoded.email,
         decoded.name ?? null,
         decoded.email_verified === true,
+        authTime,
       );
+      const { user: dbUser, isNewUser } = normalizeSyncedResult(synced);
+
+      const fullPath = `${req.baseUrl}${req.path}`;
+      const isSessionCheck =
+        req.method.toUpperCase() === 'GET' &&
+        fullPath === '/api/auth/session';
+
+      if (
+        isSessionCheck &&
+        !isNewUser &&
+        recordFirebaseLogin &&
+        isFreshFirebaseSignIn(decoded, getNowSeconds())
+      ) {
+        const signInProvider =
+          typeof decoded.firebase?.sign_in_provider === 'string'
+            ? decoded.firebase.sign_in_provider
+            : null;
+        await recordFirebaseLogin({
+          userId: dbUser.id,
+          authTime: decoded.auth_time,
+          signInProvider,
+        });
+      }
 
       req.session = {
         user: {
@@ -262,17 +361,12 @@ export function createRequireAuth(deps: AuthMiddlewareDeps = {}): RequestHandler
       next();
       return;
     } catch (error) {
-      if (error instanceof FirebaseAdminConfigError) {
-        console.error('Firebase Admin SDK configuration error:', error.message);
-        res.status(503).json({ error: error.message });
-        return;
-      }
       if (error instanceof EmailAccountConflictError) {
         res.status(409).json({ error: error.message });
         return;
       }
-      console.error('Error verifying authentication token:', error);
-      res.status(401).json({ error: 'Unauthorized: Invalid token' });
+      console.error('Error synchronizing authenticated user:', error);
+      res.status(500).json({ error: 'Authentication service error' });
       return;
     }
   };

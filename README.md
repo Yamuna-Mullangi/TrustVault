@@ -11,7 +11,7 @@ Confidential document-sharing vault built with **React + TypeScript + Vite**, **
   - **Supported `VIEW`-only server previews**: UTF-8 text-based formats (`text/*` such as `.txt`, `.csv`, `.md`, `.html`, plus `application/json`, `application/xml`, `image/svg+xml`, and JS MIME types) are returned as a normalized, BOM-stripped, 32 KB-capped `text/plain; charset=utf-8` preview (`X-TrustVault-Preview: server-generated`).
   - **Unsupported `VIEW`-only formats**: Binary formats (`application/pdf`, raster images such as `image/png` / `image/jpeg`, archives, executables, or files containing NUL bytes) return HTTP `415` with an explanatory message and never fall back to sending the original bytes.
   - **Capture limitation**: Any user who can see an authorized preview on screen can still take a screenshot, photograph the screen, or copy visible preview text; server-side `VIEW` enforcement prevents delivering the original file bytes or format, not analog capture of displayed text.
-- **Append-only tamper-evident audit trail**: Every upload, share, revoke, delete, view, download, login, and registration writes an atomic SHA-256 hash-chained row to `audit_logs`, protected by HTTP `405` guards and a PostgreSQL `BEFORE UPDATE OR DELETE` trigger (`src/db/sql/lock_audit_log_permissions.sql`).
+- **Append-only tamper-evident audit trail**: Every upload, share, revoke, delete, view, download, login, and registration writes an atomic SHA-256 hash-chained row to `audit_logs`, protected by HTTP `405` guards and PostgreSQL `BEFORE UPDATE OR DELETE` + `BEFORE TRUNCATE` triggers plus least-privilege `SELECT, INSERT` grants (`src/db/sql/lock_audit_log_permissions.sql`).
 
 ---
 
@@ -35,44 +35,72 @@ Copy [`.env.example`](.env.example) to `.env` and fill in your values:
 | --- | --- |
 | `PORT` | HTTP server port (default `3000`) |
 | `NODE_ENV` | `development` locally, `production` on Render |
+| `ALLOWED_ORIGINS` | Comma-separated frontend origins allowed for proxied cookie CSRF validation |
 | `AUTH_SESSION_SECRET` | Random >=32-char secret signing `tv_session` HS256 JWTs |
 | `FIREBASE_SERVICE_ACCOUNT_JSON` | Single-line Firebase service-account JSON for `verifyIdToken()` |
-| `SQL_HOST` | Render PostgreSQL hostname (no protocol/port/path) |
+| `FIREBASE_PROJECT_ID` | *(Optional)* Overrides `projectId` from `firebase-applet-config.json` |
+| `SQL_HOST` | PostgreSQL hostname (no protocol/port/path) |
 | `SQL_PORT` | PostgreSQL port (`5432`) |
-| `SQL_USER` / `SQL_PASSWORD` | Render PostgreSQL runtime user and password |
-| `SQL_DB_NAME` | Render PostgreSQL database name |
-| `SQL_ADMIN_USER` / `SQL_ADMIN_PASSWORD` | Render PostgreSQL admin user/password for Drizzle migrations |
+| `SQL_USER` / `SQL_PASSWORD` | PostgreSQL non-owner runtime user (`trustvault_app`) and password |
+| `SQL_DB_NAME` | PostgreSQL database name |
+| `SQL_ADMIN_USER` / `SQL_ADMIN_PASSWORD` | PostgreSQL table-owner/admin user and password for Drizzle schema push and `lock_audit_log_permissions.sql` |
+| `VITE_FIREBASE_*` | *(Optional)* Client-side Vite overrides for `firebase-applet-config.json` |
 
 ---
 
-## Local Setup & Commands
+## Clean Local Setup & Verification Commands
 
-1. **Install dependencies**:
+1. **Install dependencies from a clean checkout**:
    ```bash
-   npm install
+   npm ci
    ```
-2. **Push schema to PostgreSQL (as `SQL_ADMIN_USER`)**:
+   *(Or `npm install` if generating/updating `package-lock.json`.)*
+2. **Create `.env` from `.env.example`** and populate all required secrets locally (never commit `.env`).
+3. **Push Drizzle schema to PostgreSQL (as `SQL_ADMIN_USER`)**:
    ```bash
    npx drizzle-kit push --config=src/db/drizzle.config.ts
    ```
-3. **Apply append-only `audit_logs` privileges and triggers (required separate SQL step)**:
+4. **Apply append-only `audit_logs` privileges and triggers (required separate SQL step)**:
    Create a separate non-owner runtime role (`SQL_USER`, e.g. `trustvault_app`) distinct from `SQL_ADMIN_USER`, then run [`src/db/sql/lock_audit_log_permissions.sql`](src/db/sql/lock_audit_log_permissions.sql) as `SQL_ADMIN_USER`:
    ```bash
    psql "host=$SQL_HOST port=$SQL_PORT dbname=$SQL_DB_NAME user=$SQL_ADMIN_USER sslmode=require" \
      -f src/db/sql/lock_audit_log_permissions.sql
    ```
    *(If your `SQL_USER` is not named `trustvault_app`, replace `trustvault_app` in that SQL file before running. Note: managed databases where `SQL_USER` equals the table owner rely on the `trg_prevent_audit_log_mutation` / `trg_prevent_audit_log_truncate` triggers, whereas separating `SQL_USER` from `SQL_ADMIN_USER` additionally enforces PostgreSQL `REVOKE UPDATE, DELETE, TRUNCATE` privilege boundaries and prevents `ALTER TABLE` / `DROP TRIGGER` by the app role.)*
-4. **Run TypeScript check, build, and automated tests**:
+5. **Verify DB immutability (read-only catalog check)**:
+   ```sql
+   SELECT tablename, tableowner FROM pg_tables WHERE schemaname = 'public' AND tablename = 'audit_logs';
+   SELECT grantee, privilege_type FROM information_schema.role_table_grants WHERE table_schema = 'public' AND table_name = 'audit_logs';
+   SELECT tgname, tgenabled FROM pg_trigger WHERE tgrelid = 'public.audit_logs'::regclass AND NOT tgisinternal;
+   ```
+6. **Run TypeScript check, build, and automated tests**:
    ```bash
    npm run lint
    npm run build
    npm test
    ```
-5. **Start local dev server** (open `http://localhost:3000` in your browser so `localhost` matches Firebase Authorized Domains):
+   *(If `tsx` cannot open an IPC socket in your environment, run `node --import tsx --test lib/*.test.ts tests/*.test.ts`.)*
+7. **Start local dev server** (open `http://localhost:3000` in your browser so `localhost` matches Firebase Authorized Domains):
    ```bash
    npm run dev
    ```
    *(On Windows PowerShell if `npm.ps1` is blocked by execution policy, use `npm.cmd run dev`.)*
+
+---
+
+## Short Owner / Recipient Demo (Disposable File)
+
+1. Create a harmless local test file:
+   ```bash
+   echo "TrustVault harmless demo line 1" > demo-note.txt
+   ```
+2. **Owner (`Account A`)**: Sign in, click **Upload**, and select `demo-note.txt`. Confirm it appears under **My Documents**.
+3. **Share `View only`**: Open `demo-note.txt` → **Details**, enter **Recipient (`Account B`)**'s email, select **View only**, and click **Share**.
+4. **Recipient (`Account B`)**:
+   - Open **Shared with Me** (`View only` badge) → click **Details**. Confirm **Download** is hidden, click **View** to see the server-generated `[TrustVault View-Only Preview — Original file withheld]` text, and confirm calling `/api/documents/<id>/content?download=1` returns `403`.
+5. **Upgrade & Download**: As **Owner**, share `demo-note.txt` with `Account B` as **View & Download**. As `Account B`, refresh **Details** and click **Download** to receive the unchanged original `demo-note.txt`.
+6. **Immediate Revoke**: As **Owner**, click **Revoke** next to `Account B`. Immediately refresh **Details** or retry the exact preview/download URL as `Account B` → returns `404` and disappears from **Shared with Me**.
+7. **Audit Trail & Cleanup**: Open **Audit Trail** → click **Verify Chain** (`Hash chain intact...`), inspect `UPLOAD`, `SHARE`, `VIEW_METADATA`, `VIEW`, `DOWNLOAD`, and `REVOKE` entries, then soft-delete `demo-note.txt` from **Details** and remove the local `demo-note.txt` file.
 
 ---
 

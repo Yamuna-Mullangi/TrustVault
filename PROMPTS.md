@@ -64,3 +64,55 @@ TrustVault was constructed in five progressive security phases on **Cloud SQL fo
   - Removed the `isAdmin` bypass from `getDocumentAccess()` (`lib/authz.ts`), `canDownload` (`src/routes/documents.ts`), and `showDownloadButton` (`src/components/DocumentDetailView.tsx`) so documents are strictly reachable only by their owner or active share recipients at their exact granted permission (`VIEW` or `DOWNLOAD`), even when the recipient has role `ADMIN`.
   - Blocked non-owner Admins from self-granting or upgrading shares to themselves in `POST /api/documents/:id/shares` (`403`), while keeping `ADMIN` scoped to audit-trail visibility (`GET /api/audit`) and G4 moderation (`revoke` / `delete`).
   - Updated `lib/authz.test.ts`, `tests/sharing.integration.test.ts`, and `THREATS.md` to verify and document this boundary.
+
+---
+
+## Hiring-Challenge Review Branch Audit & Corrections (`review/audit-login-events`)
+
+All items below were executed and observed on the isolated review branch `review/audit-login-events` (leaving `main` at `d36a538` and production data untouched).
+
+### 8. Review Prompt 1 — Baseline Checkout, Secret History & Rotation Inventory
+- **Prompt / Request**: Audit checkout vs GitHub `main` and deployed Vercel/Render builds, run `tsc --noEmit`, `vite build`, and `npm test`, verify no secrets are in Git history without printing secret values, prepare a credential-rotation checklist, clean submission inventory, and requirements status table.
+- **Findings Observed**:
+  - Local `main`, GitHub `origin/main`, and Render (`https://trustvault-nhxh.onrender.com`) all matched `d36a538` (`GET /api/health` returned `{"ok":true,"db":"connected"}` on Render; first Vercel `/api/health` probe timed out at `25s` during Render cold start).
+  - `.env` was never committed across `e718e93..d36a538`, while `.aistudio/` screenshots were tracked in `e718e93` and an earlier populated `.env` + service-account key shared in ZIP/chat require user-executed rotation.
+
+### 9. Review Prompt 2 — Deduplicated Google `USER_LOGIN` & Metadata vs File Audit Separation
+- **Prompt / Request**: Confirm whether Google/Firebase sign-in missed `USER_LOGIN`, record exactly one `USER_LOGIN` per new Google sign-in without duplicating on token/page refreshes, retries, or normal API calls, separate metadata `VIEW` from file preview `VIEW`, and add targeted tests.
+- **AI Pitfalls Found**:
+  1. Password login (`POST /api/auth/login`) recorded `USER_LOGIN`, whereas Google/Firebase sign-in only recorded `USER_REGISTERED` on first account creation (`src/db/users.ts`) and logged nothing for returning logins.
+  2. `GET /api/documents/:id` (metadata) and `GET /api/documents/:id/content` (file preview) both logged `VIEW`, producing two `VIEW` rows for a single shared-document preview.
+- **Changes Actually Made (`588ebf3`)**:
+  - Updated `getOrCreateUser()` (`src/db/users.ts`) to serialize per-UID upserts with `pg_advisory_xact_lock`, return `{ user, isNewUser }`, and store `authTime` on `USER_REGISTERED`.
+  - Added `recordFirebaseLoginIfNew()` (`src/db/users.ts`) using a per-user `pg_advisory_xact_lock` + `audit_logs` lookup on `(actorId, authProvider='firebase', authTime)` so concurrent/retried `GET /api/auth/session` calls record at most one `USER_LOGIN`.
+  - Added `isFreshFirebaseSignIn()` (`src/middleware/auth.ts`) gating `recordFirebaseLogin()` strictly to `GET /api/auth/session` when `!isNewUser`, `auth_time` is within `300s`, and `iat - auth_time <= 300`.
+  - Changed non-owner metadata auditing in `src/routes/documents.ts` (`GET /:id`) from `VIEW` to `VIEW_METADATA`, and added `credentialsAuthRepo` DI in `src/app.ts` for testing `POST /api/auth/login`.
+  - Added targeted tests in `tests/auth.firebase.test.ts` and updated `tests/documents.integration.test.ts` and `tests/sharing.integration.test.ts`.
+- **Verification Observed**: `npm.cmd run lint`, `npm.cmd run build`, and `npm.cmd test` (**40/40 passed**, using in-memory repositories and mocked verifiers).
+
+### 10. Review Prompt 3 — Server-Generated `VIEW`-Only Previews (Withholding Original File Bytes)
+- **Prompt / Request**: Confirm inline `VIEW` previously returned raw `doc.fileBytes`, replace it with a server-generated preview for `VIEW`-only recipients (with clear refusal on non-previewable files and no fallback to the original), preserve unchanged downloads for Owners/`DOWNLOAD` recipients, document preview formats and capture limits, and add fixture tests.
+- **AI Pitfalls Found**:
+  1. `GET /api/documents/:id/content` served unchanged `doc.fileBytes` to `VIEW`-only recipients on inline view.
+  2. While appending the new test in `tests/auth.firebase.test.ts`, a non-unique edit target inserted 3 copies of the test; caught immediately from the edit count, spliced down to 1 copy, and later when a working-tree revert temporarily restored duplicates (test count jumped 41→44), restored cleanly via `git checkout -- tests/auth.firebase.test.ts`.
+- **Changes Actually Made (`d2f1ee6`)**:
+  - Added `generateViewOnlyPreview()` in `lib/documents.ts`: generates a BOM-stripped, newline-normalized, 32 KB-capped `text/plain; charset=utf-8` preview (`X-TrustVault-Preview: server-generated`) for UTF-8 text-based formats without NUL bytes, and refuses binary/PDF/image files (`supported: false`).
+  - Updated `GET /api/documents/:id/content` (`src/routes/documents.ts`) to return `preview.previewBytes` for supported `VIEW`-only previews or HTTP `415` (`Cache-Control: no-store`, zero `VIEW` audit row) for unsupported formats, while `src/components/DocumentDetailView.tsx` displays the `415` message in the preview card.
+  - Updated `README.md`, `THREATS.md`, `tests/documents.integration.test.ts`, and `tests/auth.firebase.test.ts`.
+- **Verification Observed**: `npm.cmd run lint`, `npm.cmd run build`, and `npm.cmd test` (**41/41 passed**, in-memory repositories + synthetic fixtures).
+
+### 11. Review Prompt 4 & 5 — Disposable PostgreSQL 19 Acceptance (1–8) & DB Immutability Audit
+- **Prompt / Request**: Verify acceptance conditions 1–8 against a disposable PostgreSQL instance, analyze in-flight requests vs concurrent revocation, audit `lock_audit_log_permissions.sql` and clean DB setup, verify separate runtime role privileges, triggers, and failed-transaction rollbacks, and make setup explicit in `README.md`.
+- **AI Pitfalls Found**:
+  - `src/db/sql/lock_audit_log_permissions.sql` lacked a `BEFORE TRUNCATE` statement trigger (row-level `BEFORE UPDATE OR DELETE` does not fire on `TRUNCATE`) and lacked operational CRUD grants on `users`, `documents`, `shares` for a fresh non-owner `trustvault_app` role; `README.md` also omitted running that SQL file after `drizzle-kit push`.
+- **Changes Actually Made (`6115e7a`)**:
+  - Added `trg_prevent_audit_log_truncate` (`BEFORE TRUNCATE ... FOR EACH STATEMENT`) and `GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.users, public.documents, public.shares TO trustvault_app` in `src/db/sql/lock_audit_log_permissions.sql`, and documented the separate SQL step in `README.md`.
+- **Verification Observed**:
+  - Disposable PostgreSQL 19.0 (`localhost:54339`, TLS): `acceptance.pg.test.ts` passed all 8 acceptance conditions over HTTP against real Drizzle/PostgreSQL (`19` audit entries, `verifyAuditChain` valid, `trg_prevent_audit_log_mutation` blocked `UPDATE`/`DELETE`; staging Admin token used mocked `verifyFirebaseToken`).
+  - Disposable PostgreSQL 19.0 (`localhost:54340`, TLS) with separate non-owner `trustvault_app` vs owner `pgadmin`: verified `trustvault_app` holds only `SELECT, INSERT` on `audit_logs`, refused `UPDATE`/`DELETE`/`TRUNCATE`/`ALTER`, owner `pgadmin` refused `UPDATE`/`DELETE`/`TRUNCATE` by triggers, 2 failed transactions rolled back with 0 stray audit entries, and `verifyAuditLogFromDb()` returned `{ valid: true, totalEntries: 4 }`.
+  - `npm.cmd run lint`, `npm.cmd run build`, and `npm.cmd test` (**41/41 passed**).
+
+### 12. Items Pending User Confirmation / Execution
+- *(Not yet run by the user)* Confirm whether `VIEW`-only `415` on PDFs/raster images meets your demo expectations or if server-side image/PDF rendering should be added later.
+- *(Pending user approval)* Rotate previously shared credentials (`SQL_PASSWORD`, `AUTH_SESSION_SECRET`, Firebase key `c1bef3a4...`), apply `trustvault_app` role separation + `trg_prevent_audit_log_truncate` to production PostgreSQL, and run read-only verification queries on production.
+- *(Pending user approval)* Merge `review/audit-login-events` into `main`, push to GitHub, redeploy Render/Vercel, and keep the GitHub repository private until the challenge deadline.

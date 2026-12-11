@@ -236,8 +236,14 @@ export async function listDocuments(): Promise<DocumentListResponse> {
 }
 
 export async function uploadDocument(file: File): Promise<DocumentDetailResponse['document']> {
+  // Buffer file bytes in memory first so mobile browsers (e.g. Android content:// URIs)
+  // do not fail mid-request with ERR_UPLOAD_FILE_CHANGED during FormData streaming.
+  const buffer = await file.arrayBuffer();
+  const bufferedFile = new File([buffer], file.name, {
+    type: file.type || 'application/octet-stream',
+  });
   const formData = new FormData();
-  formData.append('file', file);
+  formData.append('file', bufferedFile, file.name);
   const res = await apiFetch('/api/documents', {
     method: 'POST',
     body: formData,

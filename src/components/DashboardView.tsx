@@ -76,7 +76,11 @@ export function DashboardView({
       await onRefresh();
     } catch (err) {
       setUploadError(
-        err instanceof ApiError ? err.message : 'Failed to upload document.',
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error && err.message
+            ? `Upload failed: ${err.message}`
+            : 'Failed to upload document.',
       );
     } finally {
       setUploading(false);

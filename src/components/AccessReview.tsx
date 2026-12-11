@@ -9,6 +9,7 @@ import {
 } from '../lib/api.ts';
 import { FileMark, PermissionLabel } from './WorkspaceOverview.tsx';
 import { CircuitLoader } from './uiverse/CircuitLoader.tsx';
+import { CornerButton } from './uiverse/CornerButton.tsx';
 
 const REVIEW_AGE_DAYS = 30;
 const DAY_IN_MS = 24 * 60 * 60 * 1000;
@@ -101,7 +102,14 @@ export function AccessReview({ shared, loadingDocuments, onOpenDocument, onOpenE
           <h1>Access Review</h1>
           <p>See who can access your documents, review permissions, and revoke a grant when it’s no longer needed.</p>
         </div>
-        <button type="button" className="vault-button secondary" disabled={loading} onClick={() => void refreshGrants()}><RefreshCw size={16} /> Refresh grants</button>
+        <CornerButton
+          label="Refresh grants"
+          tone="secondary"
+          size="xs"
+          disabled={loading}
+          onClick={() => void refreshGrants()}
+          icon={<RefreshCw size={15} aria-hidden="true" />}
+        />
       </section>
       <div className="vault-review-metrics" role="group" aria-label="Filter active grants">
         {([
@@ -141,7 +149,7 @@ export function AccessReview({ shared, loadingDocuments, onOpenDocument, onOpenE
               loading ? <CircuitLoader compact chipText="Grants" label="Loading active grants…" /> :
               visible.length === 0 ? <div className="vault-empty"><span className="vault-file-mark moss"><UsersRound size={20} /></span>
                 <h2>{grants.length ? 'No matching grants' : 'No active grants'}</h2>
-                {grants.length > 0 && <button type="button" className="vault-button secondary" onClick={() => { setQuery(''); setFilter('all'); }}>Clear filters</button>}
+                {grants.length > 0 && <CornerButton label="Clear filters" tone="secondary" size="xs" onClick={() => { setQuery(''); setFilter('all'); }} />}
               </div> : (
                 <div className="vault-review-list">
                   {visible.map((grant) => (
@@ -153,12 +161,26 @@ export function AccessReview({ shared, loadingDocuments, onOpenDocument, onOpenE
                       </div>
                       <div className="vault-review-permission"><PermissionLabel permission={grant.permission} /><small>Updated {formatTimestamp(grant.updatedAt)}</small></div>
                       <div className="vault-action-group vault-review-actions">
-                        <button type="button" className="vault-button secondary" onClick={() => onOpenEvidence(grant.documentId, grant.filename)} aria-label={`Audit history for ${grant.filename}`}><FileClock size={16} /> History</button>
-                        <button type="button" className="vault-button danger" onClick={() => {
-                          setPending(grant);
-                          setRevokeError('');
-                          confirmDialog.current?.showModal();
-                        }} aria-label={`Revoke access for ${grant.email} to ${grant.filename}`}><UserMinus size={16} /> Revoke</button>
+                        <CornerButton
+                          label="History"
+                          tone="secondary"
+                          size="xs"
+                          onClick={() => onOpenEvidence(grant.documentId, grant.filename)}
+                          ariaLabel={`Audit history for ${grant.filename}`}
+                          icon={<FileClock size={14} aria-hidden="true" />}
+                        />
+                        <CornerButton
+                          label="Revoke"
+                          tone="danger"
+                          size="xs"
+                          onClick={() => {
+                            setPending(grant);
+                            setRevokeError('');
+                            confirmDialog.current?.showModal();
+                          }}
+                          ariaLabel={`Revoke access for ${grant.email} to ${grant.filename}`}
+                          icon={<UserMinus size={14} aria-hidden="true" />}
+                        />
                       </div>
                     </article>
                   ))}
@@ -175,8 +197,8 @@ export function AccessReview({ shared, loadingDocuments, onOpenDocument, onOpenE
           <p className="vault-review-hint plain"><strong>{pending?.email}</strong> will lose access to <strong>{pending?.filename}</strong> immediately.</p>
           {revokeError && <p role="alert" className="vault-inline-error">{revokeError}</p>}
           <div className="vault-action-group">
-            <button type="button" className="vault-button secondary" disabled={revoking} onClick={() => confirmDialog.current?.close()}>Cancel</button>
-            <button type="button" className="vault-button danger solid" disabled={revoking} onClick={() => void revokeGrant()}>{revoking ? 'Revoking…' : 'Confirm revoke'}</button>
+            <CornerButton label="Cancel" tone="secondary" size="xs" disabled={revoking} onClick={() => confirmDialog.current?.close()} />
+            <CornerButton label={revoking ? 'Revoking…' : 'Confirm revoke'} tone="danger-solid" size="xs" disabled={revoking} onClick={() => void revokeGrant()} />
           </div>
         </div>
       </dialog>

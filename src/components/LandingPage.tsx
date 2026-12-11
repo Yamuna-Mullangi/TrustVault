@@ -459,22 +459,22 @@ export function LandingPage({ signedIn, onNavigate }: LandingPageProps) {
           </nav>
           <div className="motion-nav-actions">
             {!signedIn && (
-              <a
-                className="motion-login"
+              <CornerButton
+                label="Sign in"
+                tone="secondary"
+                size="xs"
                 href="/login"
                 onClick={(event) => follow(event, '/login', onNavigate)}
-              >
-                Sign in
-              </a>
+              />
             )}
-            <a
-              className="motion-button pine"
+            <CornerButton
+              label={signedIn ? 'Open workspace' : 'Get started'}
+              tone="pine"
+              size="xs"
               href={destination}
               onClick={(event) => follow(event, destination, onNavigate)}
-            >
-              {signedIn ? 'Open workspace' : 'Get started'}{' '}
-              <ArrowUpRight size={16} aria-hidden="true" />
-            </a>
+              icon={<ArrowUpRight size={14} aria-hidden="true" />}
+            />
           </div>
         </div>
       </header>
@@ -517,9 +517,12 @@ export function LandingPage({ signedIn, onNavigate }: LandingPageProps) {
                   onClick={(event) => follow(event, destination, onNavigate)}
                   icon={<ArrowRight size={17} aria-hidden="true" />}
                 />
-                <a className="motion-button outline" href="#workflow">
-                  See how it works <ArrowDown size={16} aria-hidden="true" />
-                </a>
+                <CornerButton
+                  label="See how it works"
+                  tone="outline"
+                  href="#workflow"
+                  icon={<ArrowDown size={16} aria-hidden="true" />}
+                />
               </div>
             </div>
             <span className="motion-hero-label">

@@ -11,8 +11,10 @@ const CORNER_PATH =
 
 interface BaseProps {
   label: string;
-  tone?: 'brass' | 'pine';
-  size?: 'default' | 'compact';
+  tone?: 'brass' | 'pine' | 'outline' | 'secondary' | 'danger' | 'danger-solid';
+  size?: 'default' | 'compact' | 'xs';
+  ariaLabel?: string;
+  fullWidth?: boolean;
   icon?: ReactNode;
   className?: string;
 }
@@ -84,30 +86,50 @@ function StaggeredLabel({ label, icon }: { label: string; icon?: ReactNode }) {
     <span className="tv-corner-btn-inner" aria-hidden="true">
       {icon}
       <span className="tv-corner-txt">
-        {letters.map((char, index) => (
-          <span
-            key={index}
-            className={`tv-corner-letter${firstSpace !== -1 && index > firstSpace ? ' bold' : ''}`}
-            style={{ '--i': index } as CSSProperties}
-          >
-            {char === ' ' ? '\u00A0' : char}
-          </span>
-        ))}
+        {letters.map((char, index) =>
+          char === ' ' ? (
+            <span key={index} className="tv-corner-space">
+              {' '}
+            </span>
+          ) : (
+            <span
+              key={index}
+              className={`tv-corner-letter${firstSpace !== -1 && index > firstSpace ? ' bold' : ''}`}
+              style={{ '--i': index } as CSSProperties}
+            >
+              {char}
+            </span>
+          ),
+        )}
       </span>
     </span>
   );
 }
 
 export function CornerButton(props: CornerButtonProps) {
-  const { label, tone = 'pine', size = 'default', icon, className = '' } = props;
-  const classes = className ? `tv-corner-btn ${className}` : 'tv-corner-btn';
+  const {
+    label,
+    tone = 'pine',
+    size = 'default',
+    ariaLabel,
+    fullWidth = false,
+    icon,
+    className = '',
+  } = props;
+  const classes = [
+    'tv-corner-btn',
+    fullWidth ? 'tv-corner-full' : '',
+    className,
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   if (props.href !== undefined) {
     return (
       <a
         href={props.href}
         onClick={props.onClick}
-        aria-label={label}
+        aria-label={ariaLabel ?? label}
         data-tone={tone}
         data-size={size}
         className={classes}
@@ -123,7 +145,7 @@ export function CornerButton(props: CornerButtonProps) {
       type={props.type ?? 'button'}
       disabled={props.disabled}
       onClick={props.onClick}
-      aria-label={label}
+      aria-label={ariaLabel ?? label}
       data-tone={tone}
       data-size={size}
       className={classes}

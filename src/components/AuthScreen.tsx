@@ -4,6 +4,7 @@
  */
 import React, { useEffect, useState } from 'react';
 import { LockKeyhole, ArrowLeft, ArrowRight, ShieldCheck } from 'lucide-react';
+import { CornerButton } from './uiverse/CornerButton.tsx';
 import './uiverse/GlitchAuthForm.css';
 import { vaultArtworkUrl } from '../lib/vaultArtwork.ts';
 import { logOut, signInWithGoogle } from '../lib/firebase.ts';
@@ -305,14 +306,15 @@ export function AuthScreen({
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={handleGoogleSignIn}
+              <CornerButton
+                label={googleSubmitting ? 'Connecting to Google...' : 'Continue with Google'}
+                ariaLabel="Continue with Google"
+                tone="secondary"
+                size="compact"
+                fullWidth
                 disabled={submitting || googleSubmitting}
-                className="tv-glitch-google whitespace-nowrap disabled:opacity-55 disabled:cursor-not-allowed"
-              >
-                <span>{googleSubmitting ? 'Connecting to Google...' : 'Continue with Google'}</span>
-              </button>
+                onClick={handleGoogleSignIn}
+              />
             </div>
           </div>
         </div>

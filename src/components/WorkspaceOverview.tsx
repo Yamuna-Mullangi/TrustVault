@@ -115,7 +115,15 @@ export function WorkspaceOverview({
               <li><i className="sage-dot" /> Download <b>{loading ? '—' : downloadCount}</b></li>
             </ul>
           </div>
-          <button type="button" className="vault-button secondary vault-access-link" onClick={onAccess}>Open Access Review <ArrowRight size={16} /></button>
+          <CornerButton
+            label="Open Access Review"
+            tone="secondary"
+            size="compact"
+            fullWidth
+            className="mx-3 mb-3 mt-0"
+            onClick={onAccess}
+            icon={<ArrowRight size={15} aria-hidden="true" />}
+          />
         </section>
       </div>
     </div>

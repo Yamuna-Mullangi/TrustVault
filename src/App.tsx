@@ -24,6 +24,7 @@ import { AuditTrailView } from './components/AuditTrailView.tsx';
 import { WorkspaceOverview } from './components/WorkspaceOverview.tsx';
 import { AccessReview } from './components/AccessReview.tsx';
 import { CircuitLoader } from './components/uiverse/CircuitLoader.tsx';
+import { CornerButton } from './components/uiverse/CornerButton.tsx';
 
 const navigation = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
@@ -297,7 +298,14 @@ export default function App() {
             <button className="vault-search-trigger" type="button" aria-label="Find documents" onClick={openSearch}>
               <Search size={17} /><span>Find documents</span><kbd>⌘ / Ctrl K</kbd>
             </button>
-            <button className="vault-button primary" type="button" disabled={uploading} onClick={chooseFile}><Upload size={16} /><span>{uploading ? 'Uploading…' : 'Upload'}</span></button>
+            <CornerButton
+              label={uploading ? 'Uploading…' : 'Upload'}
+              tone="pine"
+              size="xs"
+              disabled={uploading}
+              onClick={chooseFile}
+              icon={<Upload size={15} aria-hidden="true" />}
+            />
             <input ref={uploadInput} type="file" hidden onChange={(event) => {
               const file = event.currentTarget.files?.[0];
               event.currentTarget.value = '';
@@ -313,7 +321,10 @@ export default function App() {
             </div>
           )}
           {docsError && !route.docId && route.section !== 'audit' && (
-            <div role="alert" className="vault-notice error"><span>{docsError}</span><button type="button" className="vault-button secondary" onClick={() => void loadDocuments()}>Retry</button></div>
+            <div role="alert" className="vault-notice error">
+              <span>{docsError}</span>
+              <CornerButton label="Retry" tone="secondary" size="xs" onClick={() => void loadDocuments()} />
+            </div>
           )}
           {route.docId ? (
             <DocumentDetailView key={route.docId} docId={route.docId} currentUser={user}

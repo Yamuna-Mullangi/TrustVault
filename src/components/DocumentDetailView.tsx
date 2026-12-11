@@ -16,6 +16,7 @@ import {
   type SharePermission,
 } from '../lib/api.ts';
 import { CircuitLoader } from './uiverse/CircuitLoader.tsx';
+import { CornerButton } from './uiverse/CornerButton.tsx';
 import './uiverse/GlitchAuthForm.css';
 
 interface DocumentDetailViewProps {
@@ -326,44 +327,44 @@ export function DocumentDetailView({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <button
-              type="button"
+          <div className="flex flex-wrap items-center gap-1 shrink-0">
+            <CornerButton
+              label={viewerBusy === 'view' ? 'Loading...' : 'View'}
+              tone="pine"
+              size="xs"
               disabled={viewerBusy !== null}
               onClick={handleViewInline}
-              className="vault-button primary"
-            >
-              <Eye className="w-4 h-4" aria-hidden="true" />
-              <span>{viewerBusy === 'view' ? 'Loading...' : 'View'}</span>
-            </button>
+              icon={<Eye size={14} aria-hidden="true" />}
+            />
 
             {showDownloadButton && (
-              <button
-                type="button"
+              <CornerButton
+                label={viewerBusy === 'download' ? 'Downloading...' : 'Download'}
+                tone="secondary"
+                size="xs"
                 disabled={viewerBusy !== null}
                 onClick={handleDownload}
-                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap"
-              >
-                <Download className="w-4 h-4" aria-hidden="true" />
-                <span>{viewerBusy === 'download' ? 'Downloading...' : 'Download'}</span>
-              </button>
+                icon={<Download size={14} aria-hidden="true" />}
+              />
             )}
 
             {canManage && (
-              <button type="button" className="vault-button secondary" onClick={() => onOpenEvidence(doc.id, doc.filename)}>
-                Audit history
-              </button>
+              <CornerButton
+                label="Audit history"
+                tone="secondary"
+                size="xs"
+                onClick={() => onOpenEvidence(doc.id, doc.filename)}
+              />
             )}
 
             {canManage && !confirmingDelete && (
-              <button
-                type="button"
+              <CornerButton
+                label="Delete"
+                tone="danger"
+                size="xs"
                 onClick={() => setConfirmingDelete(true)}
-                className="inline-flex items-center gap-2 rounded-lg border border-red-200 bg-white px-3.5 py-2 text-sm font-medium text-red-700 hover:bg-red-50 transition-colors whitespace-nowrap"
-              >
-                <Trash2 className="w-4 h-4" aria-hidden="true" />
-                <span>Delete</span>
-              </button>
+                icon={<Trash2 size={14} aria-hidden="true" />}
+              />
             )}
           </div>
         </div>
@@ -373,23 +374,21 @@ export function DocumentDetailView({
             <p className="text-sm text-red-800">
               Delete <span className="font-medium">{doc.filename}</span>? All access will be blocked immediately and recorded in the audit trail.
             </p>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
+            <div className="flex flex-wrap items-center gap-1 shrink-0">
+              <CornerButton
+                label="Cancel"
+                tone="secondary"
+                size="xs"
                 disabled={deleting}
                 onClick={() => setConfirmingDelete(false)}
-                className="px-3 py-1.5 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 whitespace-nowrap"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
+              />
+              <CornerButton
+                label={deleting ? 'Deleting...' : 'Confirm delete'}
+                tone="danger-solid"
+                size="xs"
                 disabled={deleting}
                 onClick={handleConfirmDelete}
-                className="px-3 py-1.5 text-sm font-medium text-white bg-red-700 rounded-md hover:bg-red-800 disabled:opacity-50 whitespace-nowrap"
-              >
-                {deleting ? 'Deleting...' : 'Confirm delete'}
-              </button>
+              />
             </div>
           </div>
         )}
@@ -515,14 +514,15 @@ export function DocumentDetailView({
               </select>
             </div>
 
-            <button
+            <CornerButton
               type="submit"
+              label={shareBusy ? 'Sharing...' : 'Share'}
+              tone="pine"
+              size="xs"
               disabled={shareBusy}
-              className="inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
-            >
-              <UserPlus className="w-4 h-4" aria-hidden="true" />
-              <span>{shareBusy ? 'Sharing...' : 'Share'}</span>
-            </button>
+              icon={<UserPlus size={14} aria-hidden="true" />}
+              className="shrink-0"
+            />
             </form>
           )}
 
@@ -569,15 +569,15 @@ export function DocumentDetailView({
                         </span>
                       </p>
                     </div>
-                    <button
-                      type="button"
+                    <CornerButton
+                      label={revokingUserId === share.userId ? 'Revoking...' : 'Revoke'}
+                      tone="danger"
+                      size="xs"
                       disabled={revokingUserId === share.userId}
                       onClick={() => handleRevoke(share.userId, share.email)}
-                      aria-label={`Revoke access for ${share.email}`}
-                      className="self-start sm:self-center px-3 py-1.5 text-xs font-medium text-red-700 border border-red-200 rounded-md hover:bg-red-50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
-                    >
-                      {revokingUserId === share.userId ? 'Revoking...' : 'Revoke'}
-                    </button>
+                      ariaLabel={`Revoke access for ${share.email}`}
+                      className="self-start sm:self-center shrink-0"
+                    />
                   </li>
                 ))}
               </ul>

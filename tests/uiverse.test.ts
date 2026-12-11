@@ -126,6 +126,10 @@ test('LandingPage renders continuous ambient backdrop and interactive glass feat
   assert.ok(html.includes('motion-lower-stage'));
   assert.ok(html.includes('motion-ambient-traces'));
   assert.ok(html.includes('tv-glass-card'));
+  assert.ok(html.includes('aria-label="Sign in"'));
+  assert.ok(html.includes('aria-label="Get started"'));
+  assert.ok(html.includes('aria-label="Create an account"'));
+  assert.ok(html.includes('aria-label="See how it works"'));
   assert.ok(html.includes('Try in demo: Grant access'));
   assert.ok(html.includes('Try in demo: Review permissions'));
   assert.ok(html.includes('Try in demo: Revoke access'));

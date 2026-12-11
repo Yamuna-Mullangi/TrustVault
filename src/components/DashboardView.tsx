@@ -69,7 +69,7 @@ export function DashboardView({ owned, shared, loading, onSelectDocument, onUplo
           <div className="vault-empty">
             <span className="vault-file-mark moss"><FolderClosed size={20} /></span>
             <h2>{query ? 'No matching documents' : collection === 'shared' ? 'Nothing shared with you' : 'No documents yet'}</h2>
-            {query ? <button className="vault-button secondary" type="button" onClick={() => setSearch('')}>Clear search</button> :
+            {query ? <CornerButton label="Clear search" tone="secondary" size="compact" onClick={() => setSearch('')} /> :
               collection !== 'shared' && (
                 <CornerButton
                   label="Upload document"

@@ -3,6 +3,7 @@ import { ArrowDownToLine, ArrowLeft, ChevronRight, ListChecks, RefreshCw, Search
 import { ApiError, formatTimestamp, listAuditLogs, verifyAuditChainApi, type AuditLogEntry, type AuditVerifyResponse } from '../lib/api.ts';
 import { buildAuditCsv } from '../lib/csv.ts';
 import { CircuitLoader } from './uiverse/CircuitLoader.tsx';
+import { CornerButton } from './uiverse/CornerButton.tsx';
 
 const actionLabels: Record<string, string> = {
   UPLOAD: 'Uploaded', SHARE: 'Shared', REVOKE: 'Access revoked', VIEW: 'Viewed',
@@ -124,7 +125,14 @@ export function AuditTrailView({ evidence, onBack }: AuditTrailProps) {
           {verifyResult?.valid === false && <p role="alert" className="vault-inline-error"><ShieldAlert size={16} /> Chain verification failed at position {verifyResult.brokenAtIndex + 1}.</p>}
           {verifyError && <p role="alert" className="vault-inline-error">{verifyError}</p>}
         </div>
-        <button className="vault-button primary" type="button" onClick={() => void handleVerify()} disabled={verifying}><ShieldCheck size={17} /> {verifying ? 'Verifying…' : 'Verify chain'}</button>
+        <CornerButton
+          label={verifying ? 'Verifying…' : 'Verify chain'}
+          tone="pine"
+          size="compact"
+          disabled={verifying}
+          onClick={() => void handleVerify()}
+          icon={<ShieldCheck size={16} aria-hidden="true" />}
+        />
       </section>
       <section className="vault-panel vault-activity-panel" aria-labelledby="activity-chart-heading">
         <div>
@@ -147,8 +155,22 @@ export function AuditTrailView({ evidence, onBack }: AuditTrailProps) {
         <div className="vault-panel-heading padded">
           <div><h2 id="activity-heading">Activity log</h2><p>{loading ? 'Loading events…' : `${visible.length} of ${entries.length} loaded events`}</p></div>
           <div className="vault-action-group">
-            <button type="button" className="vault-button secondary" onClick={() => void loadAudit()} disabled={loading}><RefreshCw size={16} /> Refresh</button>
-            <button type="button" className="vault-button secondary" onClick={exportVisible} disabled={loading || !visible.length}><ArrowDownToLine size={16} /> Export CSV</button>
+            <CornerButton
+              label="Refresh"
+              tone="secondary"
+              size="xs"
+              disabled={loading}
+              onClick={() => void loadAudit()}
+              icon={<RefreshCw size={14} aria-hidden="true" />}
+            />
+            <CornerButton
+              label="Export CSV"
+              tone="secondary"
+              size="xs"
+              disabled={loading || !visible.length}
+              onClick={exportVisible}
+              icon={<ArrowDownToLine size={14} aria-hidden="true" />}
+            />
           </div>
         </div>
         <div className="vault-table-tools">
@@ -156,7 +178,7 @@ export function AuditTrailView({ evidence, onBack }: AuditTrailProps) {
           <label className="vault-inline-label">Action <select aria-label="Filter audit actions" value={filter} onChange={(event) => setFilter(event.target.value)}><option value="">All actions</option>{actions.map((action) => <option key={action} value={action}>{actionLabel(action)}</option>)}</select></label>
         </div>
         {error ? <div className="vault-access-error" role="alert">{error}</div> : loading ? <CircuitLoader compact chipText="Audit" label="Loading audit events…" /> :
-          visible.length === 0 ? <div className="vault-empty"><h2>{entries.length ? 'No matching events' : 'No events to show'}</h2>{entries.length > 0 && <button type="button" className="vault-button secondary" onClick={() => { setFilter(''); setSearch(''); setDayFilter(''); }}>Clear filters</button>}</div> : (
+          visible.length === 0 ? <div className="vault-empty"><h2>{entries.length ? 'No matching events' : 'No events to show'}</h2>{entries.length > 0 && <CornerButton label="Clear filters" tone="secondary" size="xs" onClick={() => { setFilter(''); setSearch(''); setDayFilter(''); }} />}</div> : (
             <div className="vault-table-scroll">
               <table className="vault-table vault-audit-table">
                 <thead><tr><th scope="col">Event</th><th scope="col">Actor</th><th scope="col">Document</th><th scope="col">Timestamp</th><th scope="col"><span className="sr-only">Inspect</span></th></tr></thead>

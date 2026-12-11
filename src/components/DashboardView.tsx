@@ -35,7 +35,7 @@ export function DashboardView({ owned, shared, loading, onSelectDocument, onUplo
 
   return (
     <div className="vault-section-stack">
-      <div className="vault-page-heading"><span className="vault-file-mark violet"><FolderClosed size={22} /></span><h1>Documents</h1><p>Find, open, and manage the files you can access.</p></div>
+      <div className="vault-page-heading"><span className="vault-file-mark moss"><FolderClosed size={22} /></span><h1>Documents</h1><p>Find, open, and manage the files you can access.</p></div>
       <section className="vault-panel">
         <div className="vault-collection-tabs" role="group" aria-label="Document collections">
           {collections.map(({ id, label, count }) => (
@@ -65,7 +65,7 @@ export function DashboardView({ owned, shared, loading, onSelectDocument, onUplo
           </div>
         ) : (
           <div className="vault-empty">
-            <span className="vault-file-mark violet"><FolderClosed size={20} /></span>
+            <span className="vault-file-mark moss"><FolderClosed size={20} /></span>
             <h2>{query ? 'No matching documents' : collection === 'shared' ? 'Nothing shared with you' : 'No documents yet'}</h2>
             {query ? <button className="vault-button secondary" type="button" onClick={() => setSearch('')}>Clear search</button> :
               collection !== 'shared' && <button className="vault-button primary" type="button" onClick={onUpload}><Upload size={16} /> Upload document</button>}

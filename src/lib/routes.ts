@@ -36,7 +36,7 @@ export function resolveAppRoute(
     return { location: { page: 'landing' } };
   }
 
-  if (path === '/signin' || path === '/login') {
+  if (path === '/login' || path === '/signin') {
     if (isAuthenticated) {
       return {
         location: { page: 'workspace', section: 'overview' },
@@ -45,11 +45,11 @@ export function resolveAppRoute(
     }
     return {
       location: { page: 'auth', mode: 'login' },
-      ...(path !== '/signin' ? { canonicalPath: '/signin' } : {}),
+      ...(path !== '/login' ? { canonicalPath: '/login' } : {}),
     };
   }
 
-  if (path === '/signup' || path === '/register') {
+  if (path === '/register' || path === '/signup') {
     if (isAuthenticated) {
       return {
         location: { page: 'workspace', section: 'overview' },
@@ -58,7 +58,7 @@ export function resolveAppRoute(
     }
     return {
       location: { page: 'auth', mode: 'signup' },
-      ...(path !== '/signup' ? { canonicalPath: '/signup' } : {}),
+      ...(path !== '/register' ? { canonicalPath: '/register' } : {}),
     };
   }
 
@@ -66,7 +66,7 @@ export function resolveAppRoute(
     if (!isAuthenticated) {
       return {
         location: { page: 'auth', mode: 'login' },
-        canonicalPath: '/signin',
+        canonicalPath: '/login',
       };
     }
 

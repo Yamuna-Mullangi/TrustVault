@@ -7,18 +7,26 @@ test('resolveAppRoute serves public homepage at / regardless of auth state', () 
   assert.deepEqual(resolveAppRoute('/', true), { location: { page: 'landing' } });
 });
 
-test('resolveAppRoute separates /signin and /signup when signed out and redirects when signed in', () => {
+test('resolveAppRoute separates /login and /register when signed out and redirects when signed in', () => {
+  assert.deepEqual(resolveAppRoute('/login', false), {
+    location: { page: 'auth', mode: 'login' },
+  });
+  assert.deepEqual(resolveAppRoute('/register', false), {
+    location: { page: 'auth', mode: 'signup' },
+  });
   assert.deepEqual(resolveAppRoute('/signin', false), {
     location: { page: 'auth', mode: 'login' },
+    canonicalPath: '/login',
   });
   assert.deepEqual(resolveAppRoute('/signup', false), {
     location: { page: 'auth', mode: 'signup' },
+    canonicalPath: '/register',
   });
-  assert.deepEqual(resolveAppRoute('/signin', true), {
+  assert.deepEqual(resolveAppRoute('/login', true), {
     location: { page: 'workspace', section: 'overview' },
     canonicalPath: '/workspace',
   });
-  assert.deepEqual(resolveAppRoute('/signup', true), {
+  assert.deepEqual(resolveAppRoute('/register', true), {
     location: { page: 'workspace', section: 'overview' },
     canonicalPath: '/workspace',
   });
@@ -35,7 +43,7 @@ test('resolveAppRoute blocks unauthenticated /workspace direct links and preserv
   ]) {
     assert.deepEqual(resolveAppRoute(protectedPath, false), {
       location: { page: 'auth', mode: 'login' },
-      canonicalPath: '/signin',
+      canonicalPath: '/login',
     });
   }
 

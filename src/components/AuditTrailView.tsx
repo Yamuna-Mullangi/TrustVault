@@ -111,12 +111,12 @@ export function AuditTrailView({ evidence, onBack }: AuditTrailProps) {
     <div className="vault-section-stack">
       <div className="vault-page-heading">
         {onBack && <button type="button" className="vault-text-button" onClick={onBack}><ArrowLeft size={15} /> Back</button>}
-        <span className="vault-file-mark violet"><ListChecks size={22} /></span>
+        <span className="vault-file-mark moss"><ListChecks size={22} /></span>
         <h1>{evidence ? 'Document evidence' : 'Audit Trail'}</h1>
         <p>{evidenceSubtitle ?? (scope === 'ALL' ? 'Review recent audit events across the vault.' : 'Review recent events for documents you own and your account activity.')}</p>
       </div>
       <section className="vault-integrity" aria-labelledby="chain-heading">
-        <span className={`vault-file-mark ${verifyResult?.valid === false ? 'rose' : 'green'}`}><ShieldCheck size={22} /></span>
+        <span className={`vault-file-mark ${verifyResult?.valid === false ? 'copper' : 'sage'}`}><ShieldCheck size={22} /></span>
         <div><h2 id="chain-heading">Chain integrity</h2>
           <p aria-live="polite">{verifyResult?.valid ? `Hash chain intact across ${verifyResult.totalEntries} entries.` :
             'Verify that the stored audit entries are linked in sequence.'}</p>
@@ -161,7 +161,7 @@ export function AuditTrailView({ evidence, onBack }: AuditTrailProps) {
                 <thead><tr><th scope="col">Event</th><th scope="col">Actor</th><th scope="col">Document</th><th scope="col">Timestamp</th><th scope="col"><span className="sr-only">Inspect</span></th></tr></thead>
                 <tbody>{visible.map((entry) => (
                   <tr key={entry.id}>
-                    <td><span className={`vault-pill ${entry.action === 'REVOKE' || entry.action === 'DELETE' ? 'rose' : 'violet'}`}>{actionLabel(entry.action)}</span></td>
+                    <td><span className={`vault-pill ${entry.action === 'REVOKE' || entry.action === 'DELETE' ? 'copper' : 'moss'}`}>{actionLabel(entry.action)}</span></td>
                     <td>{entry.actorName ?? entry.actorEmail ?? 'System'}</td><td>{entry.documentFilename ?? '—'}</td><td>{formatTimestamp(entry.createdAt)}</td>
                     <td><button className="vault-icon-button" type="button" aria-label={`Inspect event ${entry.seq}`} onClick={() => { setSelected(entry); detailDialog.current?.showModal(); }}><ChevronRight size={17} /></button></td>
                   </tr>

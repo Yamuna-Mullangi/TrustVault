@@ -220,7 +220,7 @@ export function AuthScreen({
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="Alex Morgan"
-                  className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+                  className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#38705c] focus:outline-none focus:ring-2 focus:ring-[#38705c33]"
                 />
               </div>
             )}
@@ -237,7 +237,7 @@ export function AuthScreen({
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="name@company.com"
-                className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+                className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#38705c] focus:outline-none focus:ring-2 focus:ring-[#38705c33]"
               />
             </div>
 
@@ -253,14 +253,14 @@ export function AuthScreen({
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder={mode === 'signup' ? 'Minimum 8 characters' : 'Enter password'}
-                className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+                className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#38705c] focus:outline-none focus:ring-2 focus:ring-[#38705c33]"
               />
             </div>
 
             <button
               type="submit"
               disabled={submitting || googleSubmitting}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#5636c9] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#4828b2] disabled:opacity-50 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 whitespace-nowrap"
+              className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#275847] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#183b30] disabled:opacity-50 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#38705c] whitespace-nowrap"
             >
               <span>
                 {submitting
@@ -288,7 +288,7 @@ export function AuthScreen({
             type="button"
             onClick={handleGoogleSignIn}
             disabled={submitting || googleSubmitting}
-            className="w-full inline-flex items-center justify-center gap-2.5 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 whitespace-nowrap"
+            className="w-full inline-flex items-center justify-center gap-2.5 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#38705c] whitespace-nowrap"
           >
             <span>{googleSubmitting ? 'Connecting to Google...' : 'Continue with Google'}</span>
           </button>

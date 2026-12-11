@@ -498,7 +498,7 @@ export function DocumentDetailView({
                 value={shareEmail}
                 onChange={(e) => setShareEmail(e.target.value)}
                 placeholder="colleague@company.com"
-                className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+                className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#38705c] focus:outline-none focus:ring-2 focus:ring-[#38705c33]"
               />
             </div>
 
@@ -510,7 +510,7 @@ export function DocumentDetailView({
                 id="share-permission"
                 value={sharePermission}
                 onChange={(e) => setSharePermission(e.target.value as SharePermission)}
-                className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+                className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#38705c] focus:outline-none focus:ring-2 focus:ring-[#38705c33]"
               >
                 <option value="VIEW">View only</option>
                 <option value="DOWNLOAD">View &amp; Download</option>

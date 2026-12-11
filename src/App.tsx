@@ -97,6 +97,7 @@ export default function App() {
   }, []);
 
   const resolved = resolveAppRoute(pathname, Boolean(user));
+  const inWorkspace = resolved.location.page === 'workspace' && Boolean(user);
 
   useEffect(() => {
     if (!authReady) return;
@@ -135,9 +136,10 @@ export default function App() {
       setShared([]);
       return;
     }
+    if (!inWorkspace) return;
     void loadDocuments();
     return () => { requestRevision.current += 1; };
-  }, [userId, loadDocuments]);
+  }, [userId, inWorkspace, loadDocuments]);
 
   function openSearch() {
     setSearch('');
@@ -146,16 +148,16 @@ export default function App() {
   }
 
   useEffect(() => {
-    if (!userId) return;
+    if (!userId || !inWorkspace) return;
     function refreshOnFocus() {
       void loadDocuments({ background: true });
     }
     window.addEventListener('focus', refreshOnFocus);
     return () => window.removeEventListener('focus', refreshOnFocus);
-  }, [userId, loadDocuments]);
+  }, [userId, inWorkspace, loadDocuments]);
 
   useEffect(() => {
-    if (!userId) return;
+    if (!userId || !inWorkspace) return;
     function handleSearchShortcut(event: KeyboardEvent) {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
@@ -164,7 +166,7 @@ export default function App() {
     }
     window.addEventListener('keydown', handleSearchShortcut);
     return () => window.removeEventListener('keydown', handleSearchShortcut);
-  }, [userId]);
+  }, [userId, inWorkspace]);
 
   function navigateWorkspace(section: WorkspaceSection, docId?: string) {
     navigatePath(buildWorkspacePath({ section, docId }));
@@ -210,7 +212,12 @@ export default function App() {
   }
 
   if (resolved.location.page === 'landing') {
-    return <LandingPage user={user} onNavigate={(nextPath) => navigatePath(nextPath)} />;
+    return (
+      <LandingPage
+        signedIn={Boolean(user)}
+        onNavigate={(nextPath) => navigatePath(nextPath)}
+      />
+    );
   }
 
   if (resolved.location.page === 'auth' || !user) {
@@ -219,7 +226,7 @@ export default function App() {
       <AuthScreen
         initialMode={mode}
         onModeChange={(nextMode) =>
-          navigatePath(nextMode === 'signup' ? '/signup' : '/signin', { replace: true })
+          navigatePath(nextMode === 'signup' ? '/register' : '/login', { replace: true })
         }
         onBackHome={() => navigatePath('/')}
         onAuthenticated={(session) => {

@@ -96,7 +96,7 @@ export function AccessReview({ shared, loadingDocuments, onOpenDocument, onOpenE
     <div className="vault-section-stack">
       <section className="vault-review-heading">
         <div className="vault-page-heading">
-          <span className="vault-file-mark violet"><ShieldHalf size={23} aria-hidden="true" /></span>
+          <span className="vault-file-mark moss"><ShieldHalf size={23} aria-hidden="true" /></span>
           <h1>Access Review</h1>
           <p>See who can access your documents, review permissions, and revoke a grant when it’s no longer needed.</p>
         </div>
@@ -104,9 +104,9 @@ export function AccessReview({ shared, loadingDocuments, onOpenDocument, onOpenE
       </section>
       <div className="vault-review-metrics" role="group" aria-label="Filter active grants">
         {([
-          ['all', 'Active grants', UsersRound, 'violet'],
-          ['download', 'Can download', ArrowDownToLine, 'green'],
-          ['older', 'Unchanged 30+ days', Clock3, 'rose'],
+          ['all', 'Active grants', UsersRound, 'moss'],
+          ['download', 'Can download', ArrowDownToLine, 'sage'],
+          ['older', 'Unchanged 30+ days', Clock3, 'copper'],
         ] as const).map(([id, label, Icon, color]) => (
           <button className="vault-stat-card" key={id} type="button" aria-pressed={tab === 'outgoing' && filter === id}
             onClick={() => { setTab('outgoing'); setFilter(id); }}>
@@ -138,14 +138,14 @@ export function AccessReview({ shared, loadingDocuments, onOpenDocument, onOpenE
             {filter === 'older' && <p className="vault-review-hint">Shows active grants unchanged for at least 30 days. These grants stay active until revoked.</p>}
             {error ? <p className="vault-access-error" role="alert">{error}</p> :
               loading ? <p className="vault-loading-inline" role="status">Loading active grants…</p> :
-              visible.length === 0 ? <div className="vault-empty"><span className="vault-file-mark violet"><UsersRound size={20} /></span>
+              visible.length === 0 ? <div className="vault-empty"><span className="vault-file-mark moss"><UsersRound size={20} /></span>
                 <h2>{grants.length ? 'No matching grants' : 'No active grants'}</h2>
                 {grants.length > 0 && <button type="button" className="vault-button secondary" onClick={() => { setQuery(''); setFilter('all'); }}>Clear filters</button>}
               </div> : (
                 <div className="vault-review-list">
                   {visible.map((grant) => (
                     <article className="vault-review-row" key={grant.id}>
-                      <span className="vault-file-mark violet"><FolderClosed size={18} aria-hidden="true" /></span>
+                      <span className="vault-file-mark moss"><FolderClosed size={18} aria-hidden="true" /></span>
                       <div className="vault-review-file">
                         <button className="vault-text-button" type="button" onClick={() => onOpenDocument(grant.documentId)}>{grant.filename} <ArrowUpRight size={13} aria-hidden="true" /></button>
                         <span>{grant.name ? `${grant.name} · ${grant.email}` : grant.email}</span>

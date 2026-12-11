@@ -23,6 +23,7 @@ import { DocumentDetailView } from './components/DocumentDetailView.tsx';
 import { AuditTrailView } from './components/AuditTrailView.tsx';
 import { WorkspaceOverview } from './components/WorkspaceOverview.tsx';
 import { AccessReview } from './components/AccessReview.tsx';
+import { CircuitLoader } from './components/uiverse/CircuitLoader.tsx';
 
 const navigation = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
@@ -208,7 +209,11 @@ export default function App() {
   }
 
   if (!authReady && isWorkspacePathname(pathname)) {
-    return <div className="vault-loading" role="status"><LockKeyhole size={22} /> Loading TrustVault…</div>;
+    return (
+      <div className="vault-loading" aria-busy="true">
+        <CircuitLoader label="Loading TrustVault…" chipText="TrustVault" />
+      </div>
+    );
   }
 
   if (resolved.location.page === 'landing') {

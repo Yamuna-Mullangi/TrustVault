@@ -15,6 +15,8 @@ import {
   type ShareItem,
   type SharePermission,
 } from '../lib/api.ts';
+import { CircuitLoader } from './uiverse/CircuitLoader.tsx';
+import './uiverse/GlitchAuthForm.css';
 
 interface DocumentDetailViewProps {
   docId: string;
@@ -251,9 +253,8 @@ export function DocumentDetailView({
 
   if (loading) {
     return (
-      <div className="bg-white border border-slate-200 rounded-xl p-8 space-y-4" aria-busy="true">
-        <div className="h-6 w-64 bg-slate-100 rounded animate-pulse" />
-        <div className="h-4 w-96 max-w-full bg-slate-100 rounded animate-pulse" />
+      <div className="bg-white border border-slate-200 rounded-xl p-8" aria-busy="true">
+        <CircuitLoader compact chipText="Document" label="Loading document…" />
       </div>
     );
   }
@@ -487,19 +488,16 @@ export function DocumentDetailView({
               onSubmit={handleShareSubmit}
               className="flex flex-col sm:flex-row items-stretch sm:items-end gap-3"
             >
-            <div className="flex-1">
-              <label htmlFor="share-email" className="block text-xs font-medium text-slate-700">
-                Recipient email
-              </label>
+            <div className="flex-1 tv-float-field">
               <input
                 id="share-email"
                 type="email"
                 required
                 value={shareEmail}
                 onChange={(e) => setShareEmail(e.target.value)}
-                placeholder="colleague@company.com"
-                className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#38705c] focus:outline-none focus:ring-2 focus:ring-[#38705c33]"
+                placeholder=" "
               />
+              <label htmlFor="share-email">Recipient email</label>
             </div>
 
             <div className="sm:w-44">

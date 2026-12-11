@@ -1,5 +1,10 @@
+/*
+ * From Uiverse.io by pharmacist-sabot - https://uiverse.io/pharmacist-sabot/funny-gecko-48
+ * MIT License, Copyright (c) pharmacist-sabot (Suradet P150)
+ */
 import React, { useEffect, useState } from 'react';
 import { LockKeyhole, ArrowLeft, ArrowRight, ShieldCheck } from 'lucide-react';
+import './uiverse/GlitchAuthForm.css';
 import { vaultArtworkUrl } from '../lib/vaultArtwork.ts';
 import { logOut, signInWithGoogle } from '../lib/firebase.ts';
 import {
@@ -147,151 +152,169 @@ export function AuthScreen({
         <div className="vault-auth-foot"><ShieldCheck size={17} /> Private by default</div>
       </section>
       <main className="vault-auth-main">
-        <div className="vault-auth-card">
+        <div className="tv-glitch-wrapper">
           {onBackHome && (
             <button
               type="button"
               onClick={onBackHome}
-              className="mb-4 inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-900"
+              className="mb-3.5 inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 text-xs font-semibold text-[#315643] hover:text-[#142a21] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#275847]"
             >
               <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Back to homepage</span>
             </button>
           )}
-          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg" role="tablist" aria-label="Authentication mode">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'login'}
-              onClick={() => selectMode('login')}
-              className={`flex-1 py-2 px-3 text-sm font-medium rounded-md transition-colors whitespace-nowrap ${
-                mode === 'login'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Sign in
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'signup'}
-              onClick={() => selectMode('signup')}
-              className={`flex-1 py-2 px-3 text-sm font-medium rounded-md transition-colors whitespace-nowrap ${
-                mode === 'signup'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Create account
-            </button>
-          </div>
 
-          <div className="mt-6">
-            <h2 className="text-xl font-semibold text-slate-900">
-              {mode === 'login' ? 'Sign in to TrustVault' : 'Create your vault account'}
-            </h2>
-            <p className="mt-1 text-sm text-slate-500">
-              {mode === 'login'
-                ? 'Welcome back. Sign in to access your workspace.'
-                : 'Get a private workspace for your documents.'}
-            </p>
-          </div>
-
-          {error && (
-            <div
-              role="alert"
-              className="mt-5 px-3.5 py-2.5 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg"
-            >
-              {error}
-            </div>
-          )}
-
-          <form onSubmit={handleSubmit} className="mt-6 space-y-4" noValidate>
-            {mode === 'signup' && (
-              <div>
-                <label htmlFor="auth-name" className="block text-sm font-medium text-slate-700">
-                  Full name
-                </label>
-                <input
-                  id="auth-name"
-                  type="text"
-                  autoComplete="name"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Alex Morgan"
-                  className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#38705c] focus:outline-none focus:ring-2 focus:ring-[#38705c33]"
-                />
+          <div className="tv-glitch-card">
+            <div className="tv-glitch-header">
+              <div className="tv-glitch-title">
+                <LockKeyhole size={14} aria-hidden="true" />
+                <span>{mode === 'login' ? 'TRUSTVAULT // SIGN IN' : 'TRUSTVAULT // REGISTER'}</span>
               </div>
-            )}
-
-            <div>
-              <label htmlFor="auth-email" className="block text-sm font-medium text-slate-700">
-                Email address
-              </label>
-              <input
-                id="auth-email"
-                type="email"
-                required
-                autoComplete="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="name@company.com"
-                className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#38705c] focus:outline-none focus:ring-2 focus:ring-[#38705c33]"
-              />
+              <div className="tv-glitch-dots" aria-hidden="true">
+                <span />
+                <span />
+                <span />
+              </div>
             </div>
 
-            <div>
-              <label htmlFor="auth-password" className="block text-sm font-medium text-slate-700">
-                Password
-              </label>
-              <input
-                id="auth-password"
-                type="password"
-                required
-                autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder={mode === 'signup' ? 'Minimum 8 characters' : 'Enter password'}
-                className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#38705c] focus:outline-none focus:ring-2 focus:ring-[#38705c33]"
-              />
-            </div>
+            <div className="tv-glitch-body">
+              <div className="tv-glitch-tabs" role="tablist" aria-label="Authentication mode">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mode === 'login'}
+                  onClick={() => selectMode('login')}
+                  className="tv-glitch-tab whitespace-nowrap"
+                >
+                  Sign in
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mode === 'signup'}
+                  onClick={() => selectMode('signup')}
+                  className="tv-glitch-tab whitespace-nowrap"
+                >
+                  Create account
+                </button>
+              </div>
 
-            <button
-              type="submit"
-              disabled={submitting || googleSubmitting}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#275847] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#183b30] disabled:opacity-50 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#38705c] whitespace-nowrap"
-            >
-              <span>
-                {submitting
-                  ? mode === 'signup'
-                    ? 'Creating account...'
-                    : 'Signing in...'
-                  : mode === 'signup'
-                    ? 'Create account'
-                    : 'Sign in'}
-              </span>
-              <ArrowRight className="w-4 h-4" aria-hidden="true" />
-            </button>
-          </form>
+              <div className="mt-5">
+                <h2 className="text-xl font-semibold text-[#f8f6ed]">
+                  {mode === 'login' ? 'Sign in to TrustVault' : 'Create your vault account'}
+                </h2>
+                <p className="mt-1 text-sm text-[#cdd8c7]">
+                  {mode === 'login'
+                    ? 'Welcome back. Sign in to access your workspace.'
+                    : 'Get a private workspace for your documents.'}
+                </p>
+              </div>
 
-          <div className="relative my-6">
-            <div className="absolute inset-0 flex items-center" aria-hidden="true">
-              <div className="w-full border-t border-slate-200" />
-            </div>
-            <div className="relative flex justify-center text-xs">
-              <span className="bg-white px-3 text-slate-500">or continue with</span>
+              {error && (
+                <div role="alert" className="tv-glitch-error">
+                  {error}
+                </div>
+              )}
+
+              <form onSubmit={handleSubmit} className="mt-2" noValidate>
+                {mode === 'signup' && (
+                  <div className="tv-glitch-group">
+                    <input
+                      id="auth-name"
+                      type="text"
+                      autoComplete="name"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder=" "
+                    />
+                    <label htmlFor="auth-name" className="tv-glitch-label" data-text="Full name">
+                      Full name
+                    </label>
+                  </div>
+                )}
+
+                <div className="tv-glitch-group">
+                  <input
+                    id="auth-email"
+                    type="email"
+                    required
+                    autoComplete="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder=" "
+                  />
+                  <label htmlFor="auth-email" className="tv-glitch-label" data-text="Email address">
+                    Email address
+                  </label>
+                </div>
+
+                <div className="tv-glitch-group">
+                  <input
+                    id="auth-password"
+                    type="password"
+                    required
+                    autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder=" "
+                  />
+                  <label htmlFor="auth-password" className="tv-glitch-label" data-text="Password">
+                    Password
+                  </label>
+                </div>
+
+                {mode === 'signup' && (
+                  <p className="mt-2 text-xs text-[#adc590]">Use at least 8 characters for your password.</p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={submitting || googleSubmitting}
+                  className="tv-glitch-submit whitespace-nowrap disabled:opacity-55 disabled:cursor-not-allowed"
+                  data-text={
+                    submitting
+                      ? mode === 'signup'
+                        ? 'CREATING ACCOUNT...'
+                        : 'SIGNING IN...'
+                      : mode === 'signup'
+                        ? 'CREATE ACCOUNT'
+                        : 'SIGN IN'
+                  }
+                >
+                  <span className="tv-glitch-btn-text inline-flex items-center justify-center gap-2">
+                    <span>
+                      {submitting
+                        ? mode === 'signup'
+                          ? 'Creating account...'
+                          : 'Signing in...'
+                        : mode === 'signup'
+                          ? 'Create account'
+                          : 'Sign in'}
+                    </span>
+                    <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                  </span>
+                </button>
+              </form>
+
+              <div className="relative my-5">
+                <div className="absolute inset-0 flex items-center" aria-hidden="true">
+                  <div className="w-full border-t border-[rgba(173,197,144,0.26)]" />
+                </div>
+                <div className="relative flex justify-center text-xs">
+                  <span className="bg-[#142a21] px-3 text-[#cdd8c7]">or continue with</span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleGoogleSignIn}
+                disabled={submitting || googleSubmitting}
+                className="tv-glitch-google whitespace-nowrap disabled:opacity-55 disabled:cursor-not-allowed"
+              >
+                <span>{googleSubmitting ? 'Connecting to Google...' : 'Continue with Google'}</span>
+              </button>
             </div>
           </div>
-
-          <button
-            type="button"
-            onClick={handleGoogleSignIn}
-            disabled={submitting || googleSubmitting}
-            className="w-full inline-flex items-center justify-center gap-2.5 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#38705c] whitespace-nowrap"
-          >
-            <span>{googleSubmitting ? 'Connecting to Google...' : 'Continue with Google'}</span>
-          </button>
         </div>
       </main>
     </div>

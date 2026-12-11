@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowDownToLine, ArrowLeft, ChevronRight, ListChecks, RefreshCw, Search, ShieldAlert, ShieldCheck, X } from 'lucide-react';
 import { ApiError, formatTimestamp, listAuditLogs, verifyAuditChainApi, type AuditLogEntry, type AuditVerifyResponse } from '../lib/api.ts';
 import { buildAuditCsv } from '../lib/csv.ts';
+import { CircuitLoader } from './uiverse/CircuitLoader.tsx';
 
 const actionLabels: Record<string, string> = {
   UPLOAD: 'Uploaded', SHARE: 'Shared', REVOKE: 'Access revoked', VIEW: 'Viewed',
@@ -154,7 +155,7 @@ export function AuditTrailView({ evidence, onBack }: AuditTrailProps) {
           <label className="vault-search-field"><Search size={17} aria-hidden="true" /><input type="search" aria-label="Search audit events" placeholder="Search actors, documents, or hashes" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
           <label className="vault-inline-label">Action <select aria-label="Filter audit actions" value={filter} onChange={(event) => setFilter(event.target.value)}><option value="">All actions</option>{actions.map((action) => <option key={action} value={action}>{actionLabel(action)}</option>)}</select></label>
         </div>
-        {error ? <div className="vault-access-error" role="alert">{error}</div> : loading ? <p className="vault-loading-inline" role="status">Loading audit events…</p> :
+        {error ? <div className="vault-access-error" role="alert">{error}</div> : loading ? <CircuitLoader compact chipText="Audit" label="Loading audit events…" /> :
           visible.length === 0 ? <div className="vault-empty"><h2>{entries.length ? 'No matching events' : 'No events to show'}</h2>{entries.length > 0 && <button type="button" className="vault-button secondary" onClick={() => { setFilter(''); setSearch(''); setDayFilter(''); }}>Clear filters</button>}</div> : (
             <div className="vault-table-scroll">
               <table className="vault-table vault-audit-table">

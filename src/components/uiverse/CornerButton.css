@@ -1,0 +1,211 @@
+/*
+ * From Uiverse.io by dexter-st - https://uiverse.io/dexter-st/chatty-bear-80
+ * MIT License, Copyright (c) dexter-st
+ */
+
+.tv-corner-btn {
+  --tv-btn-col: #ebd1a1;
+  --tv-btn-text: #142a21;
+  --tv-btn-border-size: 5px;
+  --tv-btn-rad: 6px;
+  --tv-corner-size: 22px;
+  --tv-corner-dist: 18px;
+  --tv-corner-col: #ebd1a1;
+
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 12px 14px;
+  padding: 0.72rem 1.05rem;
+  min-height: 44px;
+  cursor: pointer;
+  text-decoration: none;
+  background-color: var(--tv-btn-col);
+  color: var(--tv-btn-text);
+  border-radius: var(--tv-btn-rad);
+  border: 1px solid color-mix(in oklab, var(--tv-corner-col) 30%, transparent 70%);
+  font-family: var(--font-display, "Plus Jakarta Sans", sans-serif);
+  font-size: 0.92rem;
+  font-weight: 700;
+  white-space: nowrap;
+  transition: transform 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.tv-corner-btn[data-tone="pine"] {
+  --tv-btn-col: #275847;
+  --tv-btn-text: #f8f6ed;
+  --tv-corner-col: #a05428;
+}
+
+.tv-corner-btn[data-tone="brass"] {
+  --tv-btn-col: #ecd2a4;
+  --tv-btn-text: #142a21;
+  --tv-corner-col: #ebd1a1;
+}
+
+.tv-corner-btn[data-size="compact"] {
+  min-height: 39px;
+  padding: 0.54rem 0.9rem;
+  font-size: 0.84rem;
+  --tv-corner-size: 18px;
+  --tv-corner-dist: 14px;
+  margin: 9px 11px;
+}
+
+.tv-corner-btn::before {
+  pointer-events: none;
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--tv-btn-border-size));
+  z-index: 0;
+  border-radius: calc(var(--tv-btn-border-size) + var(--tv-btn-rad));
+  background-color: color-mix(in oklab, var(--tv-corner-col) 14%, transparent 86%);
+  box-shadow:
+    0 0 0 1px color-mix(in oklab, var(--tv-corner-col) 38%, transparent 62%),
+    inset 0 1px 2px -1px color-mix(in oklab, var(--tv-corner-col) 55%, transparent 45%);
+}
+
+.tv-corner-btn-inner {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tv-corner-txt {
+  display: inline-flex;
+  color: var(--tv-btn-text);
+}
+
+.tv-corner-letter {
+  opacity: 0.82;
+  transition: opacity 0.12s ease;
+  transition-delay: calc(0.02s * var(--i));
+  transform: rotateX(0);
+}
+
+.tv-corner-letter.bold {
+  font-weight: 700;
+}
+
+.tv-corner-svg {
+  pointer-events: none;
+  position: absolute;
+  height: var(--tv-corner-size);
+  width: var(--tv-corner-size);
+  fill: var(--tv-corner-col);
+  transition: top 0.15s ease, bottom 0.15s ease, left 0.15s ease, right 0.15s ease;
+}
+
+.tv-corner-svg.top {
+  top: calc(-1 * var(--tv-corner-dist));
+}
+.tv-corner-svg.bottom {
+  bottom: calc(-1 * var(--tv-corner-dist));
+}
+.tv-corner-svg.left {
+  left: calc(-1 * var(--tv-corner-dist));
+}
+.tv-corner-svg.right {
+  right: calc(-1 * var(--tv-corner-dist));
+}
+
+.tv-rot-90 {
+  rotate: 90deg;
+}
+.tv-rot-180 {
+  rotate: 180deg;
+}
+.tv-rot-270 {
+  rotate: 270deg;
+}
+
+.tv-corner-btn:hover:not(:disabled),
+.tv-corner-btn:focus-visible:not(:disabled) {
+  --tv-corner-dist: 14px;
+}
+
+.tv-corner-btn[data-size="compact"]:hover:not(:disabled),
+.tv-corner-btn[data-size="compact"]:focus-visible:not(:disabled) {
+  --tv-corner-dist: 11px;
+}
+
+.tv-corner-btn:hover:not(:disabled) .tv-corner-letter,
+.tv-corner-btn:focus-visible:not(:disabled) .tv-corner-letter {
+  opacity: 1;
+  animation: tv-corner-flip 0.14s ease forwards;
+  animation-delay: calc(0.028s * var(--i));
+}
+
+.tv-corner-btn[data-tone="brass"]:hover:not(:disabled) {
+  --tv-btn-col: #f6e1b8;
+}
+
+.tv-corner-btn[data-tone="pine"]:hover:not(:disabled) {
+  --tv-btn-col: #1d4232;
+}
+
+.tv-corner-btn:active:not(:disabled) {
+  --tv-corner-dist: 10px;
+}
+
+.tv-corner-btn[data-size="compact"]:active:not(:disabled) {
+  --tv-corner-dist: 8px;
+}
+
+.tv-corner-btn:focus-visible {
+  outline: 2px solid #a05428;
+  outline-offset: 6px;
+}
+
+.tv-corner-btn:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+@keyframes tv-corner-flip {
+  50% {
+    transform: rotateX(60deg);
+  }
+}
+
+@media (max-width: 620px) {
+  .tv-corner-btn {
+    --tv-corner-size: 16px;
+    --tv-corner-dist: 12px;
+    margin: 8px 10px;
+    padding: 0.62rem 0.9rem;
+    font-size: 0.86rem;
+  }
+  .tv-corner-btn:hover:not(:disabled) {
+    --tv-corner-dist: 10px;
+  }
+  .tv-corner-btn:active:not(:disabled) {
+    --tv-corner-dist: 7px;
+  }
+}
+
+[data-motion-paused="true"] .tv-corner-btn .tv-corner-letter {
+  animation: none !important;
+  opacity: 1;
+  transition: none;
+}
+
+[data-motion-paused="true"] .tv-corner-svg {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tv-corner-btn,
+  .tv-corner-svg,
+  .tv-corner-letter {
+    transition: none !important;
+    animation: none !important;
+  }
+  .tv-corner-letter {
+    opacity: 1 !important;
+  }
+}

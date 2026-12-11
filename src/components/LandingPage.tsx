@@ -23,6 +23,8 @@ import {
   UsersRound,
 } from 'lucide-react';
 import { vaultArtworkUrl } from '../lib/vaultArtwork.ts';
+import { CornerButton } from './uiverse/CornerButton.tsx';
+import { GlassFeatureCard } from './uiverse/GlassFeatureCard.tsx';
 
 export type SitePath = '/' | '/login' | '/register' | '/workspace';
 
@@ -145,9 +147,14 @@ export function LandingPage({ signedIn, onNavigate }: LandingPageProps) {
   const heroTarget = useRef({ x: 0, y: 0, spotX: 72, spotY: 48, glow: 0 });
   const heroCurrent = useRef({ x: 0, y: 0, spotX: 72, spotY: 48, glow: 0 });
 
-  const cardRefs = useRef<Array<HTMLElement | null>>([]);
+  const cardRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const cardRafs = useRef<Record<number, number | undefined>>({});
   const cardTargets = useRef<Record<number, { x: number; y: number; glow: number }>>({});
+
+  const lowerRef = useRef<HTMLDivElement>(null);
+  const lowerRaf = useRef<number | null>(null);
+  const lowerTarget = useRef({ x: 50, y: 35, px: 0, py: 0, glow: 0 });
+  const lowerCurrent = useRef({ x: 50, y: 35, px: 0, py: 0, glow: 0 });
 
   useEffect(() => {
     const unsubFine = subscribeMedia(
@@ -192,6 +199,18 @@ export function LandingPage({ signedIn, onNavigate }: LandingPageProps) {
         if (card) card.style.setProperty('--card-glow', '0');
       }
       cardRafs.current = {};
+
+      if (lowerRaf.current !== null) {
+        cancelAnimationFrame(lowerRaf.current);
+        lowerRaf.current = null;
+      }
+      lowerTarget.current = { x: 50, y: 35, px: 0, py: 0, glow: 0 };
+      lowerCurrent.current = { x: 50, y: 35, px: 0, py: 0, glow: 0 };
+      if (lowerRef.current) {
+        lowerRef.current.style.setProperty('--lower-px', '0px');
+        lowerRef.current.style.setProperty('--lower-py', '0px');
+        lowerRef.current.style.setProperty('--lower-glow', '0');
+      }
       return;
     }
 
@@ -199,6 +218,10 @@ export function LandingPage({ signedIn, onNavigate }: LandingPageProps) {
       if (heroRaf.current !== null) {
         cancelAnimationFrame(heroRaf.current);
         heroRaf.current = null;
+      }
+      if (lowerRaf.current !== null) {
+        cancelAnimationFrame(lowerRaf.current);
+        lowerRaf.current = null;
       }
       for (const rafId of Object.values(cardRafs.current)) {
         if (rafId !== undefined) cancelAnimationFrame(rafId);
@@ -325,6 +348,89 @@ export function LandingPage({ signedIn, onNavigate }: LandingPageProps) {
     scheduleCardFrame(index);
   }
 
+  function scheduleLowerFrame() {
+    if (lowerRaf.current !== null) return;
+    const tick = () => {
+      lowerRaf.current = null;
+      const el = lowerRef.current;
+      if (!el) return;
+      const cur = lowerCurrent.current;
+      const tgt = lowerTarget.current;
+      cur.x += (tgt.x - cur.x) * 0.16;
+      cur.y += (tgt.y - cur.y) * 0.16;
+      cur.px += (tgt.px - cur.px) * 0.14;
+      cur.py += (tgt.py - cur.py) * 0.14;
+      cur.glow += (tgt.glow - cur.glow) * 0.15;
+
+      const done =
+        Math.abs(tgt.x - cur.x) < 0.08 &&
+        Math.abs(tgt.y - cur.y) < 0.08 &&
+        Math.abs(tgt.px - cur.px) < 0.05 &&
+        Math.abs(tgt.py - cur.py) < 0.05 &&
+        Math.abs(tgt.glow - cur.glow) < 0.005;
+
+      if (done) {
+        cur.x = tgt.x;
+        cur.y = tgt.y;
+        cur.px = tgt.px;
+        cur.py = tgt.py;
+        cur.glow = tgt.glow;
+      }
+
+      el.style.setProperty('--lower-x', `${cur.x.toFixed(1)}%`);
+      el.style.setProperty('--lower-y', `${cur.y.toFixed(1)}%`);
+      el.style.setProperty('--lower-px', `${cur.px.toFixed(2)}px`);
+      el.style.setProperty('--lower-py', `${cur.py.toFixed(2)}px`);
+      el.style.setProperty('--lower-glow', cur.glow.toFixed(3));
+
+      if (!done) {
+        lowerRaf.current = requestAnimationFrame(tick);
+      }
+    };
+    lowerRaf.current = requestAnimationFrame(tick);
+  }
+
+  function handleLowerPointerMove(event: PointerEvent<HTMLDivElement>) {
+    if (!interactiveMotion || event.pointerType === 'touch') return;
+    const el = lowerRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+
+    const relX = clamp((event.clientX - rect.left) / rect.width, 0, 1);
+    const relY = clamp((event.clientY - rect.top) / rect.height, 0, 1);
+    lowerTarget.current = {
+      x: relX * 100,
+      y: relY * 100,
+      px: (relX - 0.5) * 14,
+      py: (relY - 0.5) * 10,
+      glow: 1,
+    };
+    scheduleLowerFrame();
+  }
+
+  function handleLowerPointerLeave() {
+    if (!interactiveMotion) return;
+    lowerTarget.current = {
+      ...lowerTarget.current,
+      px: 0,
+      py: 0,
+      glow: 0,
+    };
+    scheduleLowerFrame();
+  }
+
+  function handleFeatureSelect(index: number) {
+    setStep(index);
+    const workflowEl = document.getElementById('workflow');
+    if (workflowEl) {
+      workflowEl.scrollIntoView({
+        behavior: reducedMotion ? 'auto' : 'smooth',
+        block: 'start',
+      });
+    }
+  }
+
   const current = example[step];
   const destination: SitePath = signedIn ? '/workspace' : '/register';
   const actionText = signedIn ? 'Open workspace' : 'Create an account';
@@ -404,13 +510,13 @@ export function LandingPage({ signedIn, onNavigate }: LandingPageProps) {
                 happened in the audit trail.
               </p>
               <div className="motion-hero-actions">
-                <a
-                  className="motion-button brass"
+                <CornerButton
+                  label={actionText}
+                  tone="brass"
                   href={destination}
                   onClick={(event) => follow(event, destination, onNavigate)}
-                >
-                  {actionText} <ArrowRight size={18} aria-hidden="true" />
-                </a>
+                  icon={<ArrowRight size={17} aria-hidden="true" />}
+                />
                 <a className="motion-button outline" href="#workflow">
                   See how it works <ArrowDown size={16} aria-hidden="true" />
                 </a>
@@ -438,100 +544,137 @@ export function LandingPage({ signedIn, onNavigate }: LandingPageProps) {
           </div>
         </section>
 
-        <section
-          className="motion-frame motion-features"
-          id="features"
-          aria-labelledby="features-heading"
+        <div
+          ref={lowerRef}
+          className="motion-lower-stage"
+          onPointerMove={handleLowerPointerMove}
+          onPointerLeave={handleLowerPointerLeave}
         >
-          <div className="motion-section-head">
-            <h2 id="features-heading">Stay in control after you share.</h2>
-            <p>Set permissions up front and revisit them when they change.</p>
-          </div>
-          <div className="motion-feature-grid">
-            {features.map(({ title, description, icon: Icon, color }, index) => (
-              <article
-                className="motion-feature"
-                key={title}
-                ref={(el) => {
-                  cardRefs.current[index] = el;
-                }}
-                onPointerMove={(event) => handleCardPointerMove(index, event)}
-                onPointerLeave={() => handleCardPointerLeave(index)}
-              >
-                <span className={`motion-feature-icon ${color}`}>
-                  <Icon size={23} strokeWidth={1.75} aria-hidden="true" />
-                </span>
-                <h3>{title}</h3>
-                <p>{description}</p>
-              </article>
-            ))}
-          </div>
-        </section>
-
-        <section
-          className="motion-frame motion-workflow"
-          id="workflow"
-          aria-labelledby="workflow-heading"
-        >
-          <div className="motion-workflow-copy">
-            <p className="motion-section-tag">
-              <FileLock2 size={16} aria-hidden="true" /> How it works
-            </p>
-            <h2 id="workflow-heading">One file. Every access decision.</h2>
-            <p>
-              Try the steps to see how a document moves from a grant to review and
-              revocation.
-            </p>
-            <div
-              className="motion-workflow-steps"
-              role="group"
-              aria-label="Example workflow steps"
+          <div className="motion-ambient-layer" aria-hidden="true">
+            <div className="motion-ambient-orb motion-ambient-orb-sage" />
+            <div className="motion-ambient-orb motion-ambient-orb-brass" />
+            <div className="motion-ambient-spotlight" />
+            <svg
+              className="motion-ambient-traces"
+              viewBox="0 0 1440 900"
+              fill="none"
+              preserveAspectRatio="xMidYMid slice"
             >
-              {example.map(({ name, icon: Icon }, index) => (
-                <button
-                  type="button"
-                  key={name}
-                  aria-pressed={step === index}
-                  onClick={() => setStep(index)}
-                >
-                  <Icon size={18} aria-hidden="true" /> {name}{' '}
-                  <ArrowRight size={16} aria-hidden="true" />
-                </button>
+              <path className="motion-ambient-wire" d="M-20 120 H260 L330 190 H780 L860 110 H1460" />
+              <path className="motion-ambient-wire" d="M-20 420 H410 L490 340 H960 L1050 430 H1460" />
+              <path className="motion-ambient-wire" d="M180 -10 V190 L270 280 V620 L360 710 V910" />
+              <path className="motion-ambient-wire" d="M1190 -10 V240 L1100 330 V660 L1010 750 V910" />
+              <path className="motion-ambient-wire" d="M-20 770 H520 L610 680 H1120 L1210 770 H1460" />
+
+              <path className="motion-ambient-pulse pulse-sage" d="M-20 120 H260 L330 190 H780 L860 110 H1460" />
+              <path className="motion-ambient-pulse pulse-brass" d="M-20 420 H410 L490 340 H960 L1050 430 H1460" />
+              <path className="motion-ambient-pulse pulse-copper" d="M180 -10 V190 L270 280 V620 L360 710 V910" />
+              <path className="motion-ambient-pulse pulse-brass" d="M1190 -10 V240 L1100 330 V660 L1010 750 V910" />
+              <path className="motion-ambient-pulse pulse-sage" d="M-20 770 H520 L610 680 H1120 L1210 770 H1460" />
+
+              <circle className="motion-ambient-node node-brass" cx="330" cy="190" r="4" />
+              <circle className="motion-ambient-node node-sage" cx="860" cy="110" r="4" />
+              <circle className="motion-ambient-node node-copper" cx="490" cy="340" r="4.5" />
+              <circle className="motion-ambient-node node-brass" cx="1100" cy="330" r="4" />
+              <circle className="motion-ambient-node node-sage" cx="610" cy="680" r="4" />
+            </svg>
+          </div>
+
+          <section
+            className="motion-frame motion-features"
+            id="features"
+            aria-labelledby="features-heading"
+          >
+            <div className="motion-section-head">
+              <h2 id="features-heading">Stay in control after you share.</h2>
+              <p>Set permissions up front and revisit them when they change.</p>
+            </div>
+            <div className="motion-feature-grid">
+              {features.map(({ title, description, icon: Icon, color }, index) => (
+                <GlassFeatureCard
+                  key={title}
+                  title={title}
+                  description={description}
+                  icon={<Icon size={23} strokeWidth={1.75} aria-hidden="true" />}
+                  toneClass={color}
+                  stepName={example[index].name}
+                  onSelect={() => handleFeatureSelect(index)}
+                  cardRef={(el) => {
+                    cardRefs.current[index] = el;
+                  }}
+                  onPointerMove={(event) => handleCardPointerMove(index, event)}
+                  onPointerLeave={() => handleCardPointerLeave(index)}
+                />
               ))}
             </div>
-          </div>
-          <div className="motion-example" aria-live="polite">
-            <div className="motion-example-head">
-              <span>
-                <FileCheck2 size={19} aria-hidden="true" /> Document access
-              </span>
-              <span>Example</span>
+          </section>
+
+          <section
+            className="motion-frame motion-workflow"
+            id="workflow"
+            aria-labelledby="workflow-heading"
+          >
+            <div className="motion-workflow-copy">
+              <p className="motion-section-tag">
+                <FileLock2 size={16} aria-hidden="true" /> How it works
+              </p>
+              <h2 id="workflow-heading">One file. Every access decision.</h2>
+              <p>
+                Try the steps to see how a document moves from a grant to review and
+                revocation.
+              </p>
+              <div
+                className="motion-workflow-steps"
+                role="group"
+                aria-label="Example workflow steps"
+              >
+                {example.map(({ name, icon: Icon }, index) => (
+                  <button
+                    type="button"
+                    key={name}
+                    aria-pressed={step === index}
+                    onClick={() => setStep(index)}
+                  >
+                    <Icon size={18} aria-hidden="true" /> {name}{' '}
+                    <ArrowRight size={16} aria-hidden="true" />
+                  </button>
+                ))}
+              </div>
             </div>
-            <div className="motion-example-body" key={step}>
-              <div className="motion-example-file">
-                <span className="motion-feature-icon wheat">
-                  <FileText size={21} aria-hidden="true" />
-                </span>
+            <div className="motion-example" aria-live="polite">
+              <div className="motion-example-head">
                 <span>
-                  <strong>Supplier handover.txt</strong>
-                  <small>Maya Patel</small>
+                  <FileCheck2 size={19} aria-hidden="true" /> Document access
                 </span>
-                <span
-                  className={`motion-example-status ${step === 2 ? 'revoked' : ''}`}
-                >
-                  {current.status}
-                </span>
+                <span>Example</span>
               </div>
-              <h3>{current.title}</h3>
-              <p>{current.description}</p>
-              <div className="motion-example-event">
-                <Check size={16} aria-hidden="true" /> {current.event}
+              <div className="motion-example-body" key={step}>
+                <div className="motion-example-file">
+                  <span className="motion-feature-icon wheat">
+                    <FileText size={21} aria-hidden="true" />
+                  </span>
+                  <span>
+                    <strong>Supplier handover.txt</strong>
+                    <small>Maya Patel</small>
+                  </span>
+                  <span
+                    className={`motion-example-status ${step === 2 ? 'revoked' : ''}`}
+                  >
+                    {current.status}
+                  </span>
+                </div>
+                <h3>{current.title}</h3>
+                <p>{current.description}</p>
+                <div className="motion-example-event">
+                  <Check size={16} aria-hidden="true" /> {current.event}
+                </div>
               </div>
             </div>
-          </div>
-        </section>
+          </section>
+        </div>
       </main>
       <footer className="motion-footer">
+        <div className="motion-footer-trace" aria-hidden="true" />
         <div className="motion-frame">
           <a href="#top" className="motion-brand">
             <span>
@@ -539,13 +682,14 @@ export function LandingPage({ signedIn, onNavigate }: LandingPageProps) {
             </span>
             TrustVault
           </a>
-          <a
-            className="motion-footer-action"
+          <CornerButton
+            label={actionText}
+            tone="pine"
+            size="compact"
             href={destination}
             onClick={(event) => follow(event, destination, onNavigate)}
-          >
-            {actionText} <ArrowUpRight size={16} aria-hidden="true" />
-          </a>
+            icon={<ArrowUpRight size={15} aria-hidden="true" />}
+          />
         </div>
       </footer>
     </div>

@@ -4,6 +4,8 @@ import {
 } from 'lucide-react';
 import { formatBytes, type DocumentItem } from '../lib/api.ts';
 import { vaultArtworkUrl } from '../lib/vaultArtwork.ts';
+import { CornerButton } from './uiverse/CornerButton.tsx';
+import { CircuitLoader } from './uiverse/CircuitLoader.tsx';
 
 export function FileMark({ document }: { document: DocumentItem }) {
   const image = document.mimeType.startsWith('image/');
@@ -45,8 +47,19 @@ export function WorkspaceOverview({
           <h1 id="overview-title">Vault overview</h1>
           <p>Keep sensitive documents in one place, share them with the right people, and review every access event.</p>
           <div className="vault-action-group">
-            <button type="button" className="vault-button hero" onClick={onUpload} disabled={uploading}><Upload size={17} /> {uploading ? 'Uploading…' : 'Upload document'}</button>
-            <button type="button" className="vault-button hero-outline" onClick={onAccess}><ShieldHalf size={16} /> Review access</button>
+            <CornerButton
+              label={uploading ? 'Uploading…' : 'Upload document'}
+              tone="brass"
+              onClick={onUpload}
+              disabled={uploading}
+              icon={<Upload size={16} aria-hidden="true" />}
+            />
+            <CornerButton
+              label="Review access"
+              tone="pine"
+              onClick={onAccess}
+              icon={<ShieldHalf size={16} aria-hidden="true" />}
+            />
           </div>
         </div>
       </section>
@@ -70,7 +83,7 @@ export function WorkspaceOverview({
             <h2 id="recent-documents">Recent documents</h2>
             <button type="button" className="vault-text-button" onClick={onDocuments}>View all <ArrowRight size={15} /></button>
           </div>
-          {loading ? <p className="vault-loading-inline" role="status">Loading documents…</p> :
+          {loading ? <CircuitLoader compact chipText="Vault" label="Loading documents…" /> :
             newest.length === 0 ? (
               <div className="vault-empty compact">
                 <span className="vault-file-mark moss"><FolderClosed size={20} /></span>

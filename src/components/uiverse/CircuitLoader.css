@@ -1,0 +1,81 @@
+/*
+ * From Uiverse.io by Vosoone - https://uiverse.io/Vosoone/smooth-penguin-53
+ * MIT License, Copyright (c) Vosoone (Vosoone)
+ */
+
+.tv-circuit-loader {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 20px 12px;
+}
+
+.tv-circuit-loader.is-compact {
+  padding: 12px 10px;
+}
+
+.tv-circuit-loader-board {
+  width: min(100%, 340px);
+}
+
+.tv-circuit-loader.is-compact .tv-circuit-loader-board {
+  width: min(100%, 240px);
+}
+
+.tv-circuit-loader-status {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--vault-muted, #4e6257);
+  text-align: center;
+}
+
+.tv-trace-bg {
+  stroke: #405b4d;
+  stroke-width: 1.9;
+  fill: none;
+  opacity: 0.48;
+}
+
+.tv-trace-flow {
+  stroke-width: 2.2;
+  fill: none;
+  stroke-dasharray: 40 400;
+  stroke-dashoffset: 438;
+  filter: drop-shadow(0 0 5px currentColor);
+  animation: tv-circuit-flow 3s cubic-bezier(0.5, 0, 0.9, 1) infinite;
+}
+
+.tv-trace-sage {
+  stroke: #8eb26a;
+  color: #8eb26a;
+}
+
+.tv-trace-copper {
+  stroke: #a05428;
+  color: #a05428;
+}
+
+.tv-trace-brass {
+  stroke: #d4a656;
+  color: #d4a656;
+}
+
+@keyframes tv-circuit-flow {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tv-trace-flow {
+    animation: none !important;
+    stroke-dasharray: none;
+    stroke-dashoffset: 0;
+    opacity: 0.55;
+    filter: none;
+  }
+}

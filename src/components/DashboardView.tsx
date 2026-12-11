@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { ChevronRight, FolderClosed, Search, Upload } from 'lucide-react';
 import { formatBytes, formatTimestamp, type DocumentItem } from '../lib/api.ts';
 import { FileMark, PermissionLabel } from './WorkspaceOverview.tsx';
+import { CornerButton } from './uiverse/CornerButton.tsx';
+import { CircuitLoader } from './uiverse/CircuitLoader.tsx';
 
 type Collection = 'all' | 'owned' | 'shared';
 type Order = 'recent' | 'name' | 'largest';
@@ -48,7 +50,7 @@ export function DashboardView({ owned, shared, loading, onSelectDocument, onUplo
           <label className="vault-search-field"><Search size={17} aria-hidden="true" /><input type="search" aria-label="Filter documents" placeholder="Filter by name or owner" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
           <label className="vault-inline-label">Sort by <select aria-label="Sort documents" value={order} onChange={(event) => setOrder(event.target.value as Order)}><option value="recent">Newest first</option><option value="name">Name A–Z</option><option value="largest">Largest first</option></select></label>
         </div>
-        {loading ? <p className="vault-loading-inline" role="status">Loading documents…</p> : visible.length ? (
+        {loading ? <CircuitLoader compact chipText="Files" label="Loading documents…" /> : visible.length ? (
           <div className="vault-table-scroll">
             <table className="vault-table">
               <thead><tr><th scope="col">Document</th><th scope="col">Owner</th><th scope="col">Permission</th><th scope="col">Uploaded</th><th scope="col"><span className="sr-only">Open</span></th></tr></thead>
@@ -68,7 +70,15 @@ export function DashboardView({ owned, shared, loading, onSelectDocument, onUplo
             <span className="vault-file-mark moss"><FolderClosed size={20} /></span>
             <h2>{query ? 'No matching documents' : collection === 'shared' ? 'Nothing shared with you' : 'No documents yet'}</h2>
             {query ? <button className="vault-button secondary" type="button" onClick={() => setSearch('')}>Clear search</button> :
-              collection !== 'shared' && <button className="vault-button primary" type="button" onClick={onUpload}><Upload size={16} /> Upload document</button>}
+              collection !== 'shared' && (
+                <CornerButton
+                  label="Upload document"
+                  tone="pine"
+                  size="compact"
+                  onClick={onUpload}
+                  icon={<Upload size={16} aria-hidden="true" />}
+                />
+              )}
           </div>
         )}
       </section>

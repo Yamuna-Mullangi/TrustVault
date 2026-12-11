@@ -8,6 +8,7 @@ import {
   type AccessGrant, type DocumentItem,
 } from '../lib/api.ts';
 import { FileMark, PermissionLabel } from './WorkspaceOverview.tsx';
+import { CircuitLoader } from './uiverse/CircuitLoader.tsx';
 
 const REVIEW_AGE_DAYS = 30;
 const DAY_IN_MS = 24 * 60 * 60 * 1000;
@@ -122,7 +123,7 @@ export function AccessReview({ shared, loadingDocuments, onOpenDocument, onOpenE
           <button type="button" aria-pressed={tab === 'incoming'} onClick={() => setTab('incoming')}>Shared with you <span>{shared.length}</span></button>
         </div>
         {tab === 'incoming' ? (
-          loadingDocuments ? <p className="vault-loading-inline" role="status">Loading shared documents…</p> :
+          loadingDocuments ? <CircuitLoader compact chipText="Shared" label="Loading shared documents…" /> :
           shared.length ? <div className="vault-recent-list">{shared.map((doc) => (
             <button key={doc.id} type="button" className="vault-recent-row" onClick={() => onOpenDocument(doc.id)}>
               <FileMark document={doc} /><span><strong>{doc.filename}</strong><small>{doc.ownerName ?? doc.ownerEmail ?? 'Shared document'}</small></span>
@@ -137,7 +138,7 @@ export function AccessReview({ shared, loadingDocuments, onOpenDocument, onOpenE
             </div>
             {filter === 'older' && <p className="vault-review-hint">Shows active grants unchanged for at least 30 days. These grants stay active until revoked.</p>}
             {error ? <p className="vault-access-error" role="alert">{error}</p> :
-              loading ? <p className="vault-loading-inline" role="status">Loading active grants…</p> :
+              loading ? <CircuitLoader compact chipText="Grants" label="Loading active grants…" /> :
               visible.length === 0 ? <div className="vault-empty"><span className="vault-file-mark moss"><UsersRound size={20} /></span>
                 <h2>{grants.length ? 'No matching grants' : 'No active grants'}</h2>
                 {grants.length > 0 && <button type="button" className="vault-button secondary" onClick={() => { setQuery(''); setFilter('all'); }}>Clear filters</button>}

@@ -2,12 +2,17 @@
 
 Confidential document-sharing vault built with **React + TypeScript + Vite**, **Express**, **Drizzle ORM + PostgreSQL (Render)**, and **Firebase Authentication** + bcrypt credentials.
 
-## Workspace modules
+## Routes & Workspace Modules
 
-- **Overview** shows owned file counts, storage use, recent documents, and the incoming permission breakdown derived strictly from documents the signed-in user is authorized to access.
-- **Documents** supports collection filters (`All documents`, `My documents`, `Shared with me`), filename and owner search, and sorting. Press `Ctrl+K` or `Cmd+K` from any signed-in workspace screen to open quick search.
-- **Access Center** shows active recipients for a selected owned file and incoming permissions, linking directly to the document detail page for server-authorized grant and revoke actions.
-- **Audit Trail** supports action and text filters, full hash/metadata inspection, hash-chain verification, and CSV export of the currently filtered events returned by the server (with spreadsheet formula neutralization in `src/lib/csv.ts`).
+### Application Routes
+- `/` — **Public Homepage** (`LandingPage`): accessible without signing in, displays TrustVault's value proposition, an interactive Access Review & Evidence preview powered strictly by synthetic sample data (zero private API requests), a "How it works" walkthrough (`Upload`, `Share`, `Revoke`, `Review`), and navigation to `/signup`, `/signin`, or `/workspace` (when already signed in).
+- `/signin` & `/signup` — **Authentication** (`AuthScreen`): distinct destinations for email/password and Google sign-in. Signed-in visitors are redirected to `/workspace`.
+- `/workspace` — **Overview** (`WorkspaceOverview`, first page after sign-in): owned document count, shared-with-you count, storage used, recent files, incoming permission breakdown, and quick **Review access** shortcut.
+- `/workspace/documents` & `/workspace/documents/:id` — **Documents & Details** (`DashboardView`, `DocumentDetailView`): collection tabs (`All documents`, `My documents`, `Shared with me`), filename/owner search, sorting, `Ctrl+K` / `Cmd+K` quick search, inline `VIEW`-only preview (`415` on unsupported formats), download, share management, and **Audit history** link.
+- `/workspace/access` — **Access Review** (`AccessReview`): lists outgoing grants for documents owned by the signed-in user (`GET /api/access/review`), filterable by download capability and grants unchanged for 30+ days, with confirmed revocation (`DELETE /api/documents/:id/shares/:userId`), incoming **Shared with you** list, and **History** links into Document Evidence.
+- `/workspace/audit` & `/workspace/audit/:documentId` — **Audit Trail & Document Evidence** (`AuditTrailView`): role-scoped vault activity or single-document evidence (`GET /api/audit?documentId=...`), interactive 7-day UTC activity chart, action and text filters, SHA-256 chain verification, event inspector modal, and formula-neutralized CSV export (`src/lib/csv.ts`).
+
+*(Vercel rewrites all non-`/api/*` routes to `/index.html` via [`vercel.json`](vercel.json), and [`server.ts`](server.ts) falls back to `dist/index.html`, so direct links and browser refreshes work across every route.)*
 
 ## Key Security Properties
 
@@ -95,19 +100,19 @@ Copy [`.env.example`](.env.example) to `.env` and fill in your values:
 
 ---
 
-## Short Owner / Recipient Demo (Disposable File)
+## Short Demo Workflow (Public Homepage → Access Review → Evidence)
 
 1. Create a harmless local test file:
    ```bash
    echo "TrustVault harmless demo line 1" > demo-note.txt
    ```
-2. **Owner (`Account A`)**: Sign in, click **Upload**, and select `demo-note.txt`. Confirm it appears under **My Documents**.
-3. **Share `View only`**: Open `demo-note.txt` → **Details**, enter **Recipient (`Account B`)**'s email, select **View only**, and click **Share**.
-4. **Recipient (`Account B`)**:
-   - Open **Shared with Me** (`View only` badge) → click **Details**. Confirm **Download** is hidden, click **View** to see the server-generated `[TrustVault View-Only Preview — Original file withheld]` text, and confirm calling `/api/documents/<id>/content?download=1` returns `403`.
-5. **Upgrade & Download**: As **Owner**, share `demo-note.txt` with `Account B` as **View & Download**. As `Account B`, refresh **Details** and click **Download** to receive the unchanged original `demo-note.txt`.
-6. **Immediate Revoke**: As **Owner**, click **Revoke** next to `Account B`. Immediately refresh **Details** or retry the exact preview/download URL as `Account B` → returns `404` and disappears from **Shared with Me**.
-7. **Audit Trail & Cleanup**: Open **Audit Trail** → click **Verify Chain** (`Hash chain intact...`), inspect `UPLOAD`, `SHARE`, `VIEW_METADATA`, `VIEW`, `DOWNLOAD`, and `REVOKE` entries, then soft-delete `demo-note.txt` from **Details** and remove the local `demo-note.txt` file.
+2. **Public Homepage (`/`)**: Open `/` signed out, try the synthetic **Access preview** (`Open audit history` / `Revoke preview` / `Reset sample`), then click **Create account** (`/signup`) or **Sign in** (`/signin`) as **Owner (`Account A`)** to enter `/workspace` (**Overview**).
+3. **Upload & Share**: Click **Upload** to store `demo-note.txt` privately (`404` to others). Open its details (`/workspace/documents/:id`), enter **Recipient (`Account B`)**'s email, select **View only**, and click **Share**.
+4. **Recipient (`Account B`) Verification**:
+   - In `/workspace` → **Documents** → **Shared with me**, confirm `View only`, open details, confirm **Download** is hidden, click **View** to see the `[TrustVault View-Only Preview — Original file withheld]` server preview, and verify `/api/documents/<id>/content?download=1` returns `403`.
+   - Upgrade `Account B` to **Download** and download the unchanged `demo-note.txt`. Confirm `Account B` sees `No active grants` on `/workspace/access` and `0` events on Owner's `/workspace/audit/<id>`.
+5. **Access Review & Immediate Revoke**: As **Owner**, open `/workspace/access` (**Access Review**), test the **Can download** / **Unchanged 30+ days** filters, click **History** to inspect `/workspace/audit/<id>` (**Document evidence**, 7-day UTC chart, and **Export CSV**), return **Back**, click **Revoke** → **Confirm revoke**, and verify `Account B`'s previously working URLs immediately return `404`.
+6. **Cleanup**: Click **Verify chain** on `/workspace/audit`, soft-delete `demo-note.txt`, and delete the local file.
 
 ---
 

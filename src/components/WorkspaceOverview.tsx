@@ -1,9 +1,8 @@
-import { useEffect, useState } from 'react';
 import {
   ArrowDownToLine, ArrowRight, ChevronRight, Eye, File, FileImage, FileText,
   FolderClosed, HardDrive, LockKeyhole, ShieldHalf, Upload, UsersRound,
 } from 'lucide-react';
-import { ApiError, formatBytes, formatTimestamp, listDocumentShares, type DocumentItem, type ShareItem } from '../lib/api.ts';
+import { formatBytes, type DocumentItem } from '../lib/api.ts';
 import { vaultArtworkUrl } from '../lib/vaultArtwork.ts';
 
 export function FileMark({ document }: { document: DocumentItem }) {
@@ -45,7 +44,10 @@ export function WorkspaceOverview({
         <div className="vault-hero-content">
           <h1 id="overview-title">Vault overview</h1>
           <p>Keep sensitive documents in one place, share them with the right people, and review every access event.</p>
-          <button type="button" className="vault-button hero" onClick={onUpload} disabled={uploading}><Upload size={17} /> {uploading ? 'Uploading…' : 'Upload document'}</button>
+          <div className="vault-action-group">
+            <button type="button" className="vault-button hero" onClick={onUpload} disabled={uploading}><Upload size={17} /> {uploading ? 'Uploading…' : 'Upload document'}</button>
+            <button type="button" className="vault-button hero-outline" onClick={onAccess}><ShieldHalf size={16} /> Review access</button>
+          </div>
         </div>
       </section>
 
@@ -100,73 +102,9 @@ export function WorkspaceOverview({
               <li><i className="green-dot" /> Download <b>{loading ? '—' : downloadCount}</b></li>
             </ul>
           </div>
-          <button type="button" className="vault-button secondary vault-access-link" onClick={onAccess}>Open Access Center <ArrowRight size={16} /></button>
+          <button type="button" className="vault-button secondary vault-access-link" onClick={onAccess}>Open Access Review <ArrowRight size={16} /></button>
         </section>
       </div>
-    </div>
-  );
-}
-
-export function AccessCenter({ owned, shared, loading, onOpen }: Collections) {
-  const [selected, setSelected] = useState('');
-  const [tab, setTab] = useState<'outgoing' | 'incoming'>('outgoing');
-  const [results, setResults] = useState<{ id: string; shares: ShareItem[]; error?: string } | null>(null);
-  const [reload, setReload] = useState(0);
-  const doc = owned.find((item) => item.id === selected) ?? owned[0];
-  const docId = doc?.id;
-  const loaded = results?.id === docId ? results : null;
-
-  useEffect(() => {
-    if (!docId || tab !== 'outgoing') return;
-    let active = true;
-    listDocumentShares(docId).then(
-      (shares) => { if (active) setResults({ id: docId, shares }); },
-      (error) => {
-        if (active) setResults({ id: docId, shares: [], error: error instanceof ApiError ? error.message : 'Unable to load active shares.' });
-      },
-    );
-    return () => { active = false; };
-  }, [docId, tab, reload]);
-
-  return (
-    <div className="vault-section-stack">
-      <div className="vault-page-heading"><span className="vault-file-mark violet"><ShieldHalf size={22} /></span><h1>Access Center</h1><p>Review who has access to your files and what colleagues have shared with you.</p></div>
-      <section className="vault-panel">
-        <div className="vault-collection-tabs" role="group" aria-label="Access direction">
-          <button type="button" aria-pressed={tab === 'outgoing'} onClick={() => setTab('outgoing')}>Manage access</button>
-          <button type="button" aria-pressed={tab === 'incoming'} onClick={() => setTab('incoming')}>Shared with me <span>{shared.length}</span></button>
-        </div>
-        {loading ? <p className="vault-loading-inline" role="status">Loading documents…</p> : tab === 'incoming' ? (
-          shared.length ? <div className="vault-recent-list">{shared.map((item) => (
-            <button className="vault-recent-row" type="button" key={item.id} onClick={() => onOpen(item.id)}>
-              <FileMark document={item} /><span><strong>{item.filename}</strong><small>{item.ownerName ?? item.ownerEmail ?? 'Shared document'}</small></span>
-              <PermissionLabel permission={item.permission} /><ChevronRight size={17} />
-            </button>
-          ))}</div> : <div className="vault-empty"><h2>Nothing shared with you</h2><p>New shares will appear here.</p></div>
-        ) : doc ? (
-          <>
-            <div className="vault-access-toolbar">
-              <label>Choose an owned document<select value={doc.id} onChange={(event) => setSelected(event.target.value)}>
-                {owned.map((item) => <option key={item.id} value={item.id}>{item.filename}</option>)}
-              </select></label>
-              <button type="button" className="vault-button primary" onClick={() => onOpen(doc.id)}>Manage document <ArrowRight size={16} /></button>
-            </div>
-            {!loaded ? <p className="vault-loading-inline" role="status">Loading active shares…</p> : loaded.error ? (
-              <div className="vault-access-error" role="alert">{loaded.error} <button type="button" className="vault-text-button" onClick={() => { setResults(null); setReload((value) => value + 1); }}>Retry</button></div>
-            ) : !loaded.shares.length ? <div className="vault-empty compact"><h2>No active shares</h2><p>Use Manage document to grant access.</p></div> : (
-              <ul className="vault-active-shares">
-                {loaded.shares.map((share) => (
-                  <li key={share.id}>
-                    <span className="vault-file-mark violet"><UsersRound size={19} /></span>
-                    <div><strong>{share.name || share.email}</strong><small>{share.name ? share.email + ' · ' : ''}Granted {formatTimestamp(share.updatedAt)}</small></div>
-                    <PermissionLabel permission={share.permission} />
-                  </li>
-                ))}
-              </ul>
-            )}
-          </>
-        ) : <div className="vault-empty"><h2>No owned documents</h2><p>Upload a document to manage its access here.</p></div>}
-      </section>
     </div>
   );
 }

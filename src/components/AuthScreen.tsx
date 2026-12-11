@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { LockKeyhole, ArrowRight, ShieldCheck } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { LockKeyhole, ArrowLeft, ArrowRight, ShieldCheck } from 'lucide-react';
 import { vaultArtworkUrl } from '../lib/vaultArtwork.ts';
 import { logOut, signInWithGoogle } from '../lib/firebase.ts';
 import {
@@ -11,11 +11,30 @@ import {
 } from '../lib/api.ts';
 
 interface AuthScreenProps {
+  initialMode?: 'login' | 'signup';
+  onModeChange?: (mode: 'login' | 'signup') => void;
+  onBackHome?: () => void;
   onAuthenticated: (user: SessionUser) => void;
 }
 
-export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
-  const [mode, setMode] = useState<'login' | 'signup'>('login');
+export function AuthScreen({
+  initialMode = 'login',
+  onModeChange,
+  onBackHome,
+  onAuthenticated,
+}: AuthScreenProps) {
+  const [mode, setMode] = useState<'login' | 'signup'>(initialMode);
+
+  useEffect(() => {
+    setMode(initialMode);
+    setError(null);
+  }, [initialMode]);
+
+  function selectMode(nextMode: 'login' | 'signup') {
+    setMode(nextMode);
+    setError(null);
+    onModeChange?.(nextMode);
+  }
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -107,8 +126,19 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
       <section className="vault-auth-visual">
         <img src={vaultArtworkUrl} alt="" fetchPriority="high" />
         <div className="vault-brand vault-auth-brand">
-          <span className="vault-brand-mark"><LockKeyhole size={19} /></span>
-          <span>TrustVault</span>
+          <a
+            href="/"
+            className="vault-auth-home-link"
+            onClick={(event) => {
+              if (onBackHome) {
+                event.preventDefault();
+                onBackHome();
+              }
+            }}
+          >
+            <span className="vault-brand-mark"><LockKeyhole size={19} /></span>
+            <span>TrustVault</span>
+          </a>
         </div>
         <div className="vault-auth-story">
           <h1>Control who can access your files.</h1>
@@ -118,15 +148,22 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
       </section>
       <main className="vault-auth-main">
         <div className="vault-auth-card">
+          {onBackHome && (
+            <button
+              type="button"
+              onClick={onBackHome}
+              className="mb-4 inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-900"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Back to homepage</span>
+            </button>
+          )}
           <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg" role="tablist" aria-label="Authentication mode">
             <button
               type="button"
               role="tab"
               aria-selected={mode === 'login'}
-              onClick={() => {
-                setMode('login');
-                setError(null);
-              }}
+              onClick={() => selectMode('login')}
               className={`flex-1 py-2 px-3 text-sm font-medium rounded-md transition-colors whitespace-nowrap ${
                 mode === 'login'
                   ? 'bg-white text-slate-900 shadow-xs'
@@ -139,10 +176,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
               type="button"
               role="tab"
               aria-selected={mode === 'signup'}
-              onClick={() => {
-                setMode('signup');
-                setError(null);
-              }}
+              onClick={() => selectMode('signup')}
               className={`flex-1 py-2 px-3 text-sm font-medium rounded-md transition-colors whitespace-nowrap ${
                 mode === 'signup'
                   ? 'bg-white text-slate-900 shadow-xs'

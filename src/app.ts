@@ -26,7 +26,8 @@ import {
   writeAuditLog,
   type AuditRepository,
 } from '../lib/audit.ts';
-import type { AuthzRepository } from '../lib/authz.ts';
+import { isValidUuid, type AuthzRepository } from '../lib/authz.ts';
+import { listOwnedGrants } from '../lib/access-review.ts';
 import type { DocumentsRepository } from '../lib/documents.ts';
 import { createDocumentsRouter } from './routes/documents.ts';
 
@@ -53,6 +54,7 @@ export interface AppDeps {
   authzRepo?: AuthzRepository;
   documentsRepo?: DocumentsRepository;
   auditRepo?: AuditRepository;
+  readOwnedGrants?: typeof listOwnedGrants;
   credentialsAuthRepo?: CredentialsAuthRepository;
 }
 
@@ -256,6 +258,23 @@ export function createApp(deps: AppDeps = {}): Express {
     res.json({ session: req.session });
   });
 
+  app.get('/api/access/review', requireAuth, async (req: AuthRequest, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const user = req.session?.user;
+    if (!user) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+
+    try {
+      const readOwnedGrants = deps.readOwnedGrants ?? listOwnedGrants;
+      res.json({ grants: await readOwnedGrants(user.id) });
+    } catch (error) {
+      console.error('Failed to list owned access grants:', error);
+      res.status(500).json({ error: 'Failed to load access grants.' });
+    }
+  });
+
   /**
    * GET /api/audit
    * Returns role-scoped audit log entries:
@@ -269,6 +288,13 @@ export function createApp(deps: AppDeps = {}): Express {
       return;
     }
 
+    const documentId = req.query['documentId'];
+    if (documentId !== undefined && !isValidUuid(documentId)) {
+      res.status(400).json({ error: 'Invalid document ID.' });
+      return;
+    }
+
+    res.setHeader('Cache-Control', 'private, no-store');
     const rawLimit = Number(req.query['limit'] ?? 150);
     const limit = Number.isFinite(rawLimit) ? rawLimit : 150;
 
@@ -277,6 +303,7 @@ export function createApp(deps: AppDeps = {}): Express {
         user.id,
         user.role === 'ADMIN',
         limit,
+        documentId,
       );
       res.status(200).json({
         entries,

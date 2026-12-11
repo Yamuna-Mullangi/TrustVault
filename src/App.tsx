@@ -9,26 +9,37 @@ import {
   ApiError, fetchCurrentSession, listDocuments, signOutAll, uploadDocument,
   type DocumentItem, type SessionUser,
 } from './lib/api.ts';
+import {
+  buildWorkspacePath,
+  isWorkspacePathname,
+  normalizePathname,
+  resolveAppRoute,
+  type WorkspaceSection,
+} from './lib/routes.ts';
+import { LandingPage } from './components/LandingPage.tsx';
 import { AuthScreen } from './components/AuthScreen.tsx';
 import { DashboardView } from './components/DashboardView.tsx';
 import { DocumentDetailView } from './components/DocumentDetailView.tsx';
 import { AuditTrailView } from './components/AuditTrailView.tsx';
-import { AccessCenter, WorkspaceOverview } from './components/WorkspaceOverview.tsx';
+import { WorkspaceOverview } from './components/WorkspaceOverview.tsx';
+import { AccessReview } from './components/AccessReview.tsx';
 
 const navigation = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'documents', label: 'Documents', icon: FolderClosed },
-  { id: 'access', label: 'Access Center', icon: ShieldHalf },
+  { id: 'access', label: 'Access Review', icon: ShieldHalf },
   { id: 'audit', label: 'Audit Trail', icon: ShieldCheck },
 ] as const;
-
-type Section = typeof navigation[number]['id'];
-type Route = { section: Section; docId?: string };
 
 export default function App() {
   const [user, setUser] = useState<SessionUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
-  const [route, setRoute] = useState<Route>({ section: 'overview' });
+  const [pathname, setPathname] = useState(() => normalizePathname(window.location.pathname));
+  const [evidenceContext, setEvidenceContext] = useState<{
+    id: string;
+    filename?: string;
+    fromPath: string;
+  } | null>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [owned, setOwned] = useState<DocumentItem[]>([]);
   const [shared, setShared] = useState<DocumentItem[]>([]);
@@ -42,6 +53,33 @@ export default function App() {
   const searchInput = useRef<HTMLInputElement>(null);
   const requestRevision = useRef(0);
   const userId = user?.id;
+
+  const navigatePath = useCallback(
+    (nextRawPath: string, options: { replace?: boolean; state?: unknown } = {}) => {
+      const nextPath = normalizePathname(nextRawPath);
+      const nextState = options.state ?? null;
+      if (normalizePathname(window.location.pathname) !== nextPath) {
+        if (options.replace) {
+          window.history.replaceState(nextState, '', nextPath);
+        } else {
+          window.history.pushState(nextState, '', nextPath);
+        }
+      }
+      setPathname(nextPath);
+      setMobileNavOpen(false);
+      window.scrollTo({ top: 0 });
+    },
+    [],
+  );
+
+  useEffect(() => {
+    function handlePopState() {
+      setPathname(normalizePathname(window.location.pathname));
+      setMobileNavOpen(false);
+    }
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -57,6 +95,16 @@ export default function App() {
       unsubscribe();
     };
   }, []);
+
+  const resolved = resolveAppRoute(pathname, Boolean(user));
+
+  useEffect(() => {
+    if (!authReady) return;
+    if (resolved.canonicalPath && resolved.canonicalPath !== pathname) {
+      window.history.replaceState(null, '', resolved.canonicalPath);
+      setPathname(resolved.canonicalPath);
+    }
+  }, [authReady, pathname, resolved.canonicalPath]);
 
   const loadDocuments = useCallback(async (options?: { background?: boolean }) => {
     if (!userId) return;
@@ -118,10 +166,15 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleSearchShortcut);
   }, [userId]);
 
-  function navigate(section: Section, docId?: string) {
-    setRoute({ section, docId });
-    setMobileNavOpen(false);
-    window.scrollTo({ top: 0 });
+  function navigateWorkspace(section: WorkspaceSection, docId?: string) {
+    navigatePath(buildWorkspacePath({ section, docId }));
+  }
+
+  function openEvidence(id: string, filename: string) {
+    setEvidenceContext({ id, filename, fromPath: pathname });
+    navigatePath(buildWorkspacePath({ section: 'audit', evidenceId: id }), {
+      state: { fromPath: pathname },
+    });
   }
 
   async function handleUpload(file: File) {
@@ -134,7 +187,7 @@ export default function App() {
     setUploading(true);
     try {
       const result = await uploadDocument(file);
-      navigate('documents');
+      navigateWorkspace('documents');
       setNotification({ message: `Uploaded ${result.filename}` });
       await loadDocuments();
     } catch (error) {
@@ -148,14 +201,36 @@ export default function App() {
     await signOutAll();
     setUser(null);
     setNotification(null);
-    navigate('overview');
+    setEvidenceContext(null);
+    navigatePath('/');
   }
 
-  if (!authReady) {
+  if (!authReady && isWorkspacePathname(pathname)) {
     return <div className="vault-loading" role="status"><LockKeyhole size={22} /> Loading TrustVault…</div>;
   }
-  if (!user) return <AuthScreen onAuthenticated={(session) => { setUser(session); navigate('overview'); }} />;
 
+  if (resolved.location.page === 'landing') {
+    return <LandingPage user={user} onNavigate={(nextPath) => navigatePath(nextPath)} />;
+  }
+
+  if (resolved.location.page === 'auth' || !user) {
+    const mode = resolved.location.page === 'auth' ? resolved.location.mode : 'login';
+    return (
+      <AuthScreen
+        initialMode={mode}
+        onModeChange={(nextMode) =>
+          navigatePath(nextMode === 'signup' ? '/signup' : '/signin', { replace: true })
+        }
+        onBackHome={() => navigatePath('/')}
+        onAuthenticated={(session) => {
+          setUser(session);
+          navigatePath('/workspace');
+        }}
+      />
+    );
+  }
+
+  const route = resolved.location;
   const currentSection = navigation.find((item) => item.id === route.section)!;
   const accountName = user.name || user.email.split('@')[0];
   const initials = accountName.split(/[\s._-]+/).slice(0, 2).map((part) => part.charAt(0)).join('').toUpperCase();
@@ -164,14 +239,19 @@ export default function App() {
   const matches = searchable.filter((doc) =>
     [doc.filename, doc.ownerName, doc.ownerEmail].some((value) => value?.toLowerCase().includes(query)),
   );
-  const openDocument = (id: string) => navigate(route.section, id);
+  const openDocument = (id: string) => navigateWorkspace('documents', id);
   const chooseFile = () => uploadInput.current?.click();
+
+  const knownEvidenceFilename = route.evidenceId
+    ? (evidenceContext?.id === route.evidenceId ? evidenceContext.filename : undefined) ??
+      searchable.find((doc) => doc.id === route.evidenceId)?.filename
+    : undefined;
 
   return (
     <div className="vault-layout">
       {mobileNavOpen && <button className="vault-scrim" aria-label="Close navigation" onClick={() => setMobileNavOpen(false)} />}
       <aside className={`vault-sidebar ${mobileNavOpen ? 'is-open' : ''}`}>
-        <button type="button" className="vault-brand" onClick={() => navigate('overview')}>
+        <button type="button" className="vault-brand" onClick={() => navigateWorkspace('overview')}>
           <span className="vault-brand-mark"><LockKeyhole size={19} /></span>
           <span>TrustVault<small>Secure workspace</small></span>
         </button>
@@ -179,7 +259,7 @@ export default function App() {
           <p>Workspace</p>
           {navigation.map(({ id, label, icon: Icon }) => (
             <button type="button" key={id} aria-current={route.section === id ? 'page' : undefined}
-              onClick={() => navigate(id)}>
+              onClick={() => navigateWorkspace(id)}>
               <Icon size={18} aria-hidden="true" /><span>{label}</span>
               {route.section === id && <ChevronRight className="vault-nav-arrow" size={15} aria-hidden="true" />}
             </button>
@@ -199,6 +279,7 @@ export default function App() {
             <span className="vault-crumb-root">Workspace</span><ChevronRight className="vault-crumb-root" size={14} aria-hidden="true" />
             <span>{currentSection.label}</span>
             {route.docId && <><ChevronRight size={14} aria-hidden="true" /><span>Details</span></>}
+            {route.evidenceId && <><ChevronRight size={14} aria-hidden="true" /><span>Document evidence</span></>}
           </div>
           <div className="vault-topbar-actions">
             <button className="vault-search-trigger" type="button" aria-label="Find documents" onClick={openSearch}>
@@ -224,18 +305,39 @@ export default function App() {
           )}
           {route.docId ? (
             <DocumentDetailView key={route.docId} docId={route.docId} currentUser={user}
-              onBack={() => navigate(route.section)}
-              onDocumentDeleted={async () => { navigate(route.section); await loadDocuments(); }} />
+              onBack={() => navigateWorkspace('documents')} onOpenEvidence={openEvidence}
+              onDocumentDeleted={async () => { navigateWorkspace('documents'); await loadDocuments(); }} />
           ) : route.section === 'overview' ? (
             <WorkspaceOverview owned={owned} shared={shared} loading={loading}
               onUpload={chooseFile} uploading={uploading} onOpen={openDocument}
-              onDocuments={() => navigate('documents')} onAccess={() => navigate('access')} />
+              onDocuments={() => navigateWorkspace('documents')} onAccess={() => navigateWorkspace('access')} />
           ) : route.section === 'documents' ? (
             <DashboardView owned={owned} shared={shared} loading={loading} onSelectDocument={openDocument} onUpload={chooseFile} />
           ) : route.section === 'access' ? (
-            <AccessCenter owned={owned} shared={shared} loading={loading} onOpen={openDocument} />
+            <AccessReview shared={shared} loadingDocuments={loading} onOpenDocument={openDocument} onOpenEvidence={openEvidence} />
           ) : (
-            <AuditTrailView />
+            <AuditTrailView
+              key={route.evidenceId ?? 'all'}
+              evidence={route.evidenceId ? { id: route.evidenceId, filename: knownEvidenceFilename } : undefined}
+              onBack={
+                route.evidenceId
+                  ? () => {
+                      const historyFrom = (window.history.state as { fromPath?: unknown } | null)
+                        ?.fromPath;
+                      const safeHistoryFrom =
+                        typeof historyFrom === 'string' && isWorkspacePathname(historyFrom)
+                          ? historyFrom
+                          : undefined;
+                      const backTo =
+                        safeHistoryFrom ??
+                        (evidenceContext?.id === route.evidenceId
+                          ? (evidenceContext?.fromPath ?? '/workspace/audit')
+                          : '/workspace/audit');
+                      navigatePath(backTo);
+                    }
+                  : undefined
+              }
+            />
           )}
         </main>
       </div>
@@ -253,7 +355,7 @@ export default function App() {
           <p className="vault-search-count" aria-live="polite">{loading ? 'Loading documents…' : `${matches.length} matching document${matches.length === 1 ? '' : 's'}`}</p>
           <div className="vault-dialog-results">
             {matches.map((doc) => (
-              <button type="button" key={doc.id} onClick={() => { searchDialog.current?.close(); navigate('documents', doc.id); }}>
+              <button type="button" key={doc.id} onClick={() => { searchDialog.current?.close(); navigateWorkspace('documents', doc.id); }}>
                 <FolderClosed size={18} aria-hidden="true" />
                 <span>{doc.filename}<small>{doc.access === 'OWNER' ? 'My documents' : 'Shared with me'}</small></span>
                 <ChevronRight size={16} aria-hidden="true" />

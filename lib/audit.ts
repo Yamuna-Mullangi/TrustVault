@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { asc, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, isNull, or, sql } from 'drizzle-orm';
 import { db } from '../src/db/index.ts';
 import { auditLogs, documents, users, type AuditLog } from '../src/db/schema.ts';
 
@@ -73,7 +73,12 @@ export type AuditVerificationResult =
     };
 
 export interface AuditRepository {
-  listAuditLogsForUser(userId: string, isAdmin: boolean, limit?: number): Promise<AuditLogViewItem[]>;
+  listAuditLogsForUser(
+    userId: string,
+    isAdmin: boolean,
+    limit?: number,
+    documentId?: string,
+  ): Promise<AuditLogViewItem[]>;
   verifyChain(): Promise<AuditVerificationResult>;
 }
 
@@ -303,48 +308,18 @@ export async function listAuditLogsFromDb(
   userId: string,
   isAdmin: boolean,
   limit: number = 150,
+  documentId?: string,
 ): Promise<AuditLogViewItem[]> {
   const safeLimit = Math.min(Math.max(1, Math.floor(limit)), 500);
+  const scope = isAdmin
+    ? undefined
+    : or(
+        eq(documents.ownerId, userId),
+        and(eq(auditLogs.actorId, userId), isNull(auditLogs.documentId)),
+      );
+  const documentFilter = documentId ? eq(auditLogs.documentId, documentId) : undefined;
 
   try {
-    if (isAdmin) {
-      return await db
-        .select({
-          id: auditLogs.id,
-          seq: auditLogs.seq,
-          actorId: auditLogs.actorId,
-          actorEmail: users.email,
-          actorName: users.name,
-          action: auditLogs.action,
-          documentId: auditLogs.documentId,
-          documentFilename: documents.filename,
-          metadata: auditLogs.metadata,
-          createdAt: auditLogs.createdAt,
-          hash: auditLogs.hash,
-          prevHash: auditLogs.prevHash,
-        })
-        .from(auditLogs)
-        .leftJoin(users, eq(auditLogs.actorId, users.id))
-        .leftJoin(documents, eq(auditLogs.documentId, documents.id))
-        .orderBy(desc(auditLogs.seq))
-        .limit(safeLimit);
-    }
-
-    const ownedDocs = await db
-      .select({ id: documents.id })
-      .from(documents)
-      .where(eq(documents.ownerId, userId));
-
-    const ownedDocIds = ownedDocs.map((d) => d.id);
-
-    const scopePredicate =
-      ownedDocIds.length > 0
-        ? or(
-            inArray(auditLogs.documentId, ownedDocIds),
-            sql`(${auditLogs.actorId} = ${userId} AND ${auditLogs.documentId} IS NULL)`,
-          )
-        : sql`(${auditLogs.actorId} = ${userId} AND ${auditLogs.documentId} IS NULL)`;
-
     return await db
       .select({
         id: auditLogs.id,
@@ -363,7 +338,7 @@ export async function listAuditLogsFromDb(
       .from(auditLogs)
       .leftJoin(users, eq(auditLogs.actorId, users.id))
       .leftJoin(documents, eq(auditLogs.documentId, documents.id))
-      .where(scopePredicate)
+      .where(and(scope, documentFilter))
       .orderBy(desc(auditLogs.seq))
       .limit(safeLimit);
   } catch (error) {

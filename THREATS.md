@@ -55,10 +55,13 @@ This document enumerates the primary OWASP Top 10 and vault-specific threats aga
   - `lib/audit.ts` → `verifyAuditChain()` & `src/app.ts` → `GET /api/audit/verify`: Walks all rows ordered by monotonic `seq ASC`, verifying genesis `prevHash === null`, each `prevHash === previous.hash`, and recomputed SHA-256 hashes, returning `{ valid: false, brokenAtIndex }` on any modification or deletion.
   - `src/app.ts` → `rejectAuditMutation`: Explicitly rejects `POST`, `PUT`, `PATCH`, and `DELETE` on `/api/audit` and `/api/audit/:id` with **HTTP `405 Method Not Allowed`**.
   - `src/db/sql/lock_audit_log_permissions.sql`: Database-level DCL commands revoking `UPDATE`, `DELETE`, and `TRUNCATE` on `public.audit_logs` from `PUBLIC` and the non-owner runtime role (`trustvault_app`), granting only `SELECT, INSERT` on `audit_logs` (and `USAGE, SELECT` on `audit_logs_seq_seq`), plus PostgreSQL triggers (`trg_prevent_audit_log_mutation` `BEFORE UPDATE OR DELETE` and `trg_prevent_audit_log_truncate` `BEFORE TRUNCATE`) that block mutations even for table-owner roles.
-  - `lib/audit.ts` → `listAuditLogsFromDb()`: Scopes `GET /api/audit` so non-admin owners only see events for documents they own (preventing cross-user audit snooping).
+  - `lib/audit.ts` → `listAuditLogsFromDb(userId, isAdmin, limit, documentId)` & `src/app.ts` → `GET /api/audit`: Scopes queries so non-admin owners only see events for documents they own (even when filtering by `?documentId=<uuid>`), validates `documentId` via `isValidUuid()`, and sets `Cache-Control: private, no-store`.
+  - `lib/access-review.ts` → `listOwnedGrants(ownerId)` & `src/app.ts` → `GET /api/access/review`: Returns only active grants (`revokedAt IS NULL`, `deletedAt IS NULL`) on documents owned by the signed-in caller with `Cache-Control: private, no-store`.
 - **Proof Tests**:
   - `lib/audit.test.ts` → 8 unit tests covering canonical `jsonb` hashing, tampered actions, tampered metadata, deleted middle/genesis entries, and forged hash recomputations
   - `tests/csv.test.ts` → validates spreadsheet formula neutralization (`=`, `+`, `-`, `@`, `\t`, `\r`, `\n`, leading whitespace/BOM) in exported Audit Explorer CSV cells (`src/lib/csv.ts`)
+  - `tests/access-review.integration.test.ts` → verifies caller-scoped `GET /api/access/review` grants, `GET /api/audit?documentId=` UUID validation & owner scoping, and `no-store` cache headers
+  - `tests/routes.test.ts` → verifies unauthenticated `/workspace/*` route protection (`/signin` redirect) and distinct `/`, `/signin`, and `/signup` routing
   - `tests/security.e2e.test.ts` → `ATTACK 3: Direct Audit Log Tampering via API` and `ATTACK 4: Cross-user audit snooping`
 
 ---

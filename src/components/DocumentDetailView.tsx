@@ -20,6 +20,7 @@ interface DocumentDetailViewProps {
   docId: string;
   currentUser: SessionUser;
   onBack: () => void;
+  onOpenEvidence: (id: string, filename: string) => void;
   onDocumentDeleted: () => Promise<void>;
 }
 
@@ -35,6 +36,7 @@ export function DocumentDetailView({
   docId,
   currentUser,
   onBack,
+  onOpenEvidence,
   onDocumentDeleted,
 }: DocumentDetailViewProps) {
   const [detail, setDetail] = useState<DocumentDetailResponse | null>(null);
@@ -343,6 +345,12 @@ export function DocumentDetailView({
               >
                 <Download className="w-4 h-4" aria-hidden="true" />
                 <span>{viewerBusy === 'download' ? 'Downloading...' : 'Download'}</span>
+              </button>
+            )}
+
+            {canManage && (
+              <button type="button" className="vault-button secondary" onClick={() => onOpenEvidence(doc.id, doc.filename)}>
+                Audit history
               </button>
             )}
 

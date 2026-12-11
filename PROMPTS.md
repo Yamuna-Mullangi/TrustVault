@@ -140,4 +140,20 @@ All items below were executed and observed on the isolated review branch `review
 - **Outstanding / Requires User Approval**:
   - Live interactive Google Sign-In UI flow on `review/advanced-ui` was not exercised against Google OAuth popups (covered in backend integration tests with mocked decoded Firebase tokens).
   - Production database role separation (`trustvault_app` / `lock_audit_log_permissions.sql`) remains unverified on production SQL.
-  - Merging `review/advanced-ui` into `main`, pushing/deploying to Render & Vercel, changing GitHub repo visibility, and submitting the challenge form remain left to user approval.
+  - Merging `review/advanced-ui` into `main` (`b56c347`) and deploying to Render/Vercel completed separately; next work moved onto `review/governance-landing`.
+
+---
+
+## Governance UI, Access Review, Document Evidence & Public Homepage (`review/governance-landing`)
+
+### 14. Public Homepage, SPA Routing, Access Review & Document Evidence Integration
+- **Prompt / Request**: Compare `TrustVault-Governance.zip` against `main` (`b56c347`), preserve backend auth/DB/deployment and newer checkout fixes, build a distinct public homepage `/` (interactive synthetic Access Review & Evidence preview, "How it works", `Create account` / `Sign in` / `Open workspace`), integrate distinct `/signin`, `/signup`, and protected `/workspace/*` routes with Vercel refresh support, integrate `AccessReview` (`GET /api/access/review`, download/30-day filters, confirmed revoke) and `Document evidence` (`GET /api/audit?documentId=...`, 7-day UTC bar chart), verify desktop/mobile flows and permissions on disposable PostgreSQL, and update `README.md`.
+- **Comparison & Reconciliation Found**:
+  1. `TrustVault-Governance.zip` added `lib/access-review.ts`, `src/components/AccessReview.tsx`, `tests/access-review.integration.test.ts`, `GET /api/access/review`, `GET /api/audit?documentId=...`, 7-day UTC activity filtering in `AuditTrailView.tsx`, `Review access` shortcut on `WorkspaceOverview.tsx`, and `Audit history` in `DocumentDetailView.tsx`.
+  2. The ZIP snapshot predated our checkout (`b56c347`) fixes for first-time Google `USER_LOGIN` (`src/db/users.ts`, `src/middleware/auth.ts`, `tests/auth.firebase.test.ts`), CSV formula testing (`src/lib/csv.ts`, `tests/csv.test.ts`), and silent focus refresh (`src/App.tsx`). Those checkout fixes were preserved while merging Governance features selectively.
+  3. **Browser reload on Document Evidence `Back` target**: During the Chrome E2E run on disposable PostgreSQL, reloading `/workspace/audit/<docId>` cleared React in-memory state (`evidenceContext`), causing the **Back** button to fall back to `/workspace/audit` instead of returning to `/workspace/access`. Reconciled by persisting `{ fromPath }` in `window.history.state` (validated via `isWorkspacePathname`) in `src/App.tsx` so **Back** survives browser refreshes.
+- **Verification Observed on `review/governance-landing`**:
+  - `npm.cmd run lint` (`tsc --noEmit`), `npm.cmd run build` (`vite build`), and `npm.cmd test`: **50/50 passed** (including `tests/access-review.integration.test.ts`, `tests/routes.test.ts`, `tests/csv.test.ts`, `tests/auth.firebase.test.ts`).
+  - **Headless Chrome Desktop (`1440×900`) & Mobile (`390×844`) + Disposable PostgreSQL 19.0 (`http://127.0.0.1:3102`)**: Verified `/` public homepage loads with zero `/api/documents` or `/api/access/review` requests, synthetic Access Review preview (inspect / revoke / evidence toggle / reset), unauthenticated `/workspace/access` redirect to `/signin`, `/signup` → `/workspace` Vault Overview, `/workspace/access` refresh persistence + `Unchanged 30+ days` (backdated SQL share) + `Can download` + confirmed revoke, `/workspace/audit/<docId>` Document Evidence refresh + 7-day UTC chart + Back navigation + CSV export, and verified Recipient sees `No active grants` and `0` events for Owner's document.
+- **Items Leaving Production Untouched / Pending User Approval**:
+  - Live Google OAuth popup sign-in UI was not run in the sandboxed headless browser check; Vercel/Render production deployments remain at `main` (`b56c347`), production DB privileges remain untouched/unverified, and GitHub visibility/form submission wait on explicit approval.

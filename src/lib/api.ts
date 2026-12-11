@@ -62,6 +62,23 @@ export interface ShareItem {
   updatedAt: string;
 }
 
+export interface AccessGrant {
+  id: string;
+  documentId: string;
+  filename: string;
+  userId: string;
+  email: string;
+  name: string | null;
+  permission: SharePermission;
+  updatedAt: string;
+}
+
+export async function listOwnedGrants(): Promise<AccessGrant[]> {
+  const res = await apiFetch('/api/access/review');
+  const data = (await res.json()) as { grants: AccessGrant[] };
+  return data.grants;
+}
+
 export interface AuditLogEntry {
   id: string;
   seq: number;
@@ -299,11 +316,12 @@ export async function deleteDocument(docId: string): Promise<void> {
   });
 }
 
-export async function listAuditLogs(): Promise<{
+export async function listAuditLogs(documentId?: string): Promise<{
   entries: AuditLogEntry[];
   scope: 'ALL' | 'OWNED';
 }> {
-  const res = await apiFetch('/api/audit');
+  const suffix = documentId ? `?documentId=${encodeURIComponent(documentId)}` : '';
+  const res = await apiFetch(`/api/audit${suffix}`);
   return (await res.json()) as { entries: AuditLogEntry[]; scope: 'ALL' | 'OWNED' };
 }
 

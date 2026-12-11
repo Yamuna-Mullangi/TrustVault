@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { writeAuditLog } from '../../lib/audit.ts';
 import { db } from './index.ts';
 import { auditLogs, users, type User, type UserRole } from './schema.ts';
@@ -124,7 +124,7 @@ export async function recordFirebaseLoginIfNew(input: {
         .where(
           and(
             eq(auditLogs.actorId, input.userId),
-            inArray(auditLogs.action, ['USER_LOGIN', 'USER_REGISTERED']),
+            eq(auditLogs.action, 'USER_LOGIN'),
             sql`${auditLogs.documentId} IS NULL`,
             sql`${auditLogs.metadata}->>'authProvider' = 'firebase'`,
             sql`${auditLogs.metadata}->>'authTime' = ${String(input.authTime)}`,

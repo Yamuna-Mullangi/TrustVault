@@ -689,7 +689,7 @@ test('Google sign-in records exactly one USER_LOGIN per new sign-in, separates r
         const exists = auditEntries.some(
           (entry) =>
             entry.actorId === userId &&
-            (entry.action === 'USER_LOGIN' || entry.action === 'USER_REGISTERED') &&
+            entry.action === 'USER_LOGIN' &&
             entry.documentId === null &&
             entry.metadata?.['authProvider'] === 'firebase' &&
             entry.metadata?.['authTime'] === authTime,
@@ -708,7 +708,7 @@ test('Google sign-in records exactly one USER_LOGIN per new sign-in, separates r
     documentsRepo,
   });
 
-  // 1. First-time Google sign-in + concurrent repeat /api/auth/session -> only USER_REGISTERED
+  // 1. First-time Google sign-in + concurrent repeat /api/auth/session -> both USER_REGISTERED and USER_LOGIN (distinct, non-duplicated)
   const [firstA, firstB] = await Promise.all([
     request(app).get('/api/auth/session').set('Authorization', 'Bearer fb-new-user-session1'),
     request(app).get('/api/auth/session').set('Authorization', 'Bearer fb-new-user-session1'),
@@ -717,13 +717,18 @@ test('Google sign-in records exactly one USER_LOGIN per new sign-in, separates r
   assert.equal(firstB.status, 200);
   const carolId = firstA.body.session.user.id as string;
 
-  assert.equal(auditEntries.length, 1);
+  assert.equal(auditEntries.length, 2);
   assert.equal(auditEntries[0].action, 'USER_REGISTERED');
   assert.equal(auditEntries[0].actorId, carolId);
   assert.equal(auditEntries[0].documentId, null);
   assert.ok(auditEntries[0].createdAt instanceof Date);
 
-  // 2. Returning Google sign-in (new auth_time) with retry -> exactly ONE USER_LOGIN
+  assert.equal(auditEntries[1].action, 'USER_LOGIN');
+  assert.equal(auditEntries[1].actorId, carolId);
+  assert.equal(auditEntries[1].documentId, null);
+  assert.ok(auditEntries[1].createdAt instanceof Date);
+
+  // 2. Returning Google sign-in (new auth_time) with retry -> exactly ONE additional USER_LOGIN
   nowSec += 100;
   const retry1 = await request(app)
     .get('/api/auth/session')
@@ -748,10 +753,10 @@ test('Google sign-in records exactly one USER_LOGIN per new sign-in, separates r
   assert.equal(refreshedCall.status, 200);
 
   const loginsAfterSession2 = auditEntries.filter((e) => e.action === 'USER_LOGIN');
-  assert.equal(loginsAfterSession2.length, 1);
-  assert.equal(loginsAfterSession2[0].actorId, carolId);
-  assert.equal(loginsAfterSession2[0].documentId, null);
-  assert.ok(loginsAfterSession2[0].createdAt instanceof Date);
+  assert.equal(loginsAfterSession2.length, 2);
+  assert.equal(loginsAfterSession2[1].actorId, carolId);
+  assert.equal(loginsAfterSession2[1].documentId, null);
+  assert.ok(loginsAfterSession2[1].createdAt instanceof Date);
 
   // 3. A brand-new Google sign-in (new auth_time) records one additional USER_LOGIN
   nowSec += 300; // nowSec = base + 4000
@@ -760,10 +765,12 @@ test('Google sign-in records exactly one USER_LOGIN per new sign-in, separates r
     .set('Authorization', 'Bearer fb-returning-user-session3');
   assert.equal(session3.status, 200);
 
+  const registrationsAfterSession3 = auditEntries.filter((e) => e.action === 'USER_REGISTERED');
   const loginsAfterSession3 = auditEntries.filter((e) => e.action === 'USER_LOGIN');
-  assert.equal(loginsAfterSession3.length, 2);
-  assert.equal(loginsAfterSession3[1].actorId, carolId);
-  assert.equal(loginsAfterSession3[1].documentId, null);
+  assert.equal(registrationsAfterSession3.length, 1);
+  assert.equal(loginsAfterSession3.length, 3);
+  assert.equal(loginsAfterSession3[2].actorId, carolId);
+  assert.equal(loginsAfterSession3[2].documentId, null);
   assert.equal(verifyAuditChain(auditEntries).valid, true);
 });
 
@@ -1272,4 +1279,142 @@ test('VIEW-only receives server-generated preview (no original), DOWNLOAD receiv
   assert.equal(verifyAuditChain(auditEntries).valid, true);
   assert.equal(verifyAuditChain(localAudits).valid, true);
   void app;
+});
+
+test('First-time Google sign-in regression: concurrent requests and retries record one USER_REGISTERED and one USER_LOGIN', async () => {
+  const auditEntries: AuditChainEntry[] = [];
+  const nowSec = 1_797_100_000;
+  const usersByUid = new Map<string, SessionUser>();
+  const usersById = new Map<string, SessionUser>();
+
+  // Serialize async critical sections just like PostgreSQL pg_advisory_xact_lock
+  let lockChain = Promise.resolve();
+  function withAdvisoryLock<T>(fn: () => Promise<T>): Promise<T> {
+    const next = lockChain.then(fn, fn);
+    lockChain = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
+  function appendAudit(
+    actorId: string | null,
+    action: string,
+    documentId: string | null,
+    metadata: Record<string, unknown> | null,
+  ) {
+    const prevHash =
+      auditEntries.length > 0 ? auditEntries[auditEntries.length - 1].hash : null;
+    const createdAt = new Date(nowSec * 1000 + auditEntries.length * 10);
+    const hash = computeAuditHash({
+      prevHash,
+      actorId,
+      action,
+      documentId,
+      metadata,
+      createdAt,
+    });
+    auditEntries.push({
+      id: crypto.randomUUID(),
+      seq: auditEntries.length + 1,
+      actorId,
+      action,
+      documentId,
+      metadata,
+      createdAt,
+      hash,
+      prevHash,
+    });
+  }
+
+  const decodedFirstSignIn = {
+    uid: 'uid-first-time-grace',
+    email: 'grace@trustvault.test',
+    name: 'Grace First',
+    email_verified: true,
+    auth_time: nowSec,
+    iat: nowSec,
+    firebase: { sign_in_provider: 'google.com', identities: {} },
+  } as unknown as DecodedIdToken;
+
+  const app = createApp({
+    authMiddlewareDeps: {
+      nowSeconds: () => nowSec,
+      findUserById: async (id) => usersById.get(id) ?? null,
+      verifyFirebaseToken: async (token) => {
+        if (token !== 'fb-grace-first') throw new Error('Invalid token');
+        return decodedFirstSignIn;
+      },
+      syncFirebaseUser: (uid, email, name, _emailVerified, authTime) =>
+        withAdvisoryLock(async () => {
+          await new Promise((r) => setTimeout(r, 15));
+          const existing = usersByUid.get(uid);
+          if (existing) {
+            return { user: existing, isNewUser: false };
+          }
+          const created: SessionUser = {
+            id: crypto.randomUUID(),
+            email,
+            name,
+            role: 'USER',
+          };
+          usersByUid.set(uid, created);
+          usersById.set(created.id, created);
+          appendAudit(created.id, 'USER_REGISTERED', null, {
+            authProvider: 'firebase',
+            email: created.email,
+            ...(typeof authTime === 'number' ? { authTime } : {}),
+          });
+          return { user: created, isNewUser: true };
+        }),
+      recordFirebaseLogin: ({ userId, authTime, signInProvider }) =>
+        withAdvisoryLock(async () => {
+          await new Promise((r) => setTimeout(r, 10));
+          const exists = auditEntries.some(
+            (entry) =>
+              entry.actorId === userId &&
+              entry.action === 'USER_LOGIN' &&
+              entry.documentId === null &&
+              entry.metadata?.['authProvider'] === 'firebase' &&
+              entry.metadata?.['authTime'] === authTime,
+          );
+          if (exists) {
+            return false;
+          }
+          appendAudit(userId, 'USER_LOGIN', null, {
+            authProvider: 'firebase',
+            authTime,
+            ...(signInProvider ? { signInProvider } : {}),
+          });
+          return true;
+        }),
+    },
+  });
+
+  // Three concurrent session checks during initial Google sign-in + two sequential retries
+  const concurrent = await Promise.all([
+    request(app).get('/api/auth/session').set('Authorization', 'Bearer fb-grace-first'),
+    request(app).get('/api/auth/session').set('Authorization', 'Bearer fb-grace-first'),
+    request(app).get('/api/auth/session').set('Authorization', 'Bearer fb-grace-first'),
+  ]);
+  for (const res of concurrent) {
+    assert.equal(res.status, 200);
+  }
+
+  const retry = await request(app)
+    .get('/api/auth/session')
+    .set('Authorization', 'Bearer fb-grace-first');
+  assert.equal(retry.status, 200);
+
+  const graceId = concurrent[0].body.session.user.id as string;
+  assert.deepEqual(
+    auditEntries.map((e) => e.action),
+    ['USER_REGISTERED', 'USER_LOGIN'],
+  );
+  assert.equal(auditEntries[0].actorId, graceId);
+  assert.equal(auditEntries[0].documentId, null);
+  assert.equal(auditEntries[1].actorId, graceId);
+  assert.equal(auditEntries[1].documentId, null);
+  assert.equal(verifyAuditChain(auditEntries).valid, true);
 });

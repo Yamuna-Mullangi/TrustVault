@@ -1,299 +1,267 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Lock, FolderLock, ShieldCheck, LogOut, Menu, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ChevronRight, FolderClosed, LayoutDashboard, LockKeyhole, LogOut, Menu,
+  Search, ShieldCheck, ShieldHalf, Upload, X,
+} from 'lucide-react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from './lib/firebase.ts';
 import {
-  ApiError,
-  fetchCurrentSession,
-  listDocuments,
-  signOutAll,
-  type DocumentItem,
-  type SessionUser,
+  ApiError, fetchCurrentSession, listDocuments, signOutAll, uploadDocument,
+  type DocumentItem, type SessionUser,
 } from './lib/api.ts';
 import { AuthScreen } from './components/AuthScreen.tsx';
 import { DashboardView } from './components/DashboardView.tsx';
 import { DocumentDetailView } from './components/DocumentDetailView.tsx';
 import { AuditTrailView } from './components/AuditTrailView.tsx';
+import { AccessCenter, WorkspaceOverview } from './components/WorkspaceOverview.tsx';
 
-type ActiveRoute =
-  | { view: 'vault' }
-  | { view: 'document'; docId: string }
-  | { view: 'audit' };
+const navigation = [
+  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'documents', label: 'Documents', icon: FolderClosed },
+  { id: 'access', label: 'Access Center', icon: ShieldHalf },
+  { id: 'audit', label: 'Audit Trail', icon: ShieldCheck },
+] as const;
+
+type Section = typeof navigation[number]['id'];
+type Route = { section: Section; docId?: string };
 
 export default function App() {
   const [user, setUser] = useState<SessionUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
-  const [route, setRoute] = useState<ActiveRoute>({ view: 'vault' });
+  const [route, setRoute] = useState<Route>({ section: 'overview' });
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-
-  const [ownedDocs, setOwnedDocs] = useState<DocumentItem[]>([]);
-  const [sharedDocs, setSharedDocs] = useState<DocumentItem[]>([]);
-  const [docsLoading, setDocsLoading] = useState(false);
+  const [owned, setOwned] = useState<DocumentItem[]>([]);
+  const [shared, setShared] = useState<DocumentItem[]>([]);
+  const [loading, setLoading] = useState(true);
   const [docsError, setDocsError] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [notification, setNotification] = useState<{ message: string; error?: boolean } | null>(null);
+  const [search, setSearch] = useState('');
+  const uploadInput = useRef<HTMLInputElement>(null);
+  const searchDialog = useRef<HTMLDialogElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const requestRevision = useRef(0);
+  const userId = user?.id;
 
   useEffect(() => {
     let active = true;
-
     const unsubscribe = onAuthStateChanged(auth, async () => {
-      if (!active) return;
       const sessionUser = await fetchCurrentSession();
       if (active) {
         setUser(sessionUser);
         setAuthReady(true);
       }
     });
-
     return () => {
       active = false;
       unsubscribe();
     };
   }, []);
 
-  const loadDocuments = useCallback(async () => {
-    if (!user) return;
-    setDocsLoading(true);
+  const loadDocuments = useCallback(async (options?: { background?: boolean }) => {
+    if (!userId) return;
+    const revision = ++requestRevision.current;
+    if (!options?.background) setLoading(true);
     setDocsError(null);
     try {
       const data = await listDocuments();
-      setOwnedDocs(data.owned);
-      setSharedDocs(data.shared);
-    } catch (err) {
-      setDocsError(
-        err instanceof ApiError ? err.message : 'Unable to load documents.',
-      );
+      if (requestRevision.current !== revision) return;
+      setOwned(data.owned);
+      setShared(data.shared);
+    } catch (error) {
+      if (requestRevision.current === revision) {
+        if (error instanceof ApiError && error.status === 401) {
+          setOwned([]);
+          setShared([]);
+        }
+        setDocsError(error instanceof ApiError ? error.message : 'Unable to load documents.');
+      }
     } finally {
-      setDocsLoading(false);
+      if (requestRevision.current === revision) setLoading(false);
     }
-  }, [user]);
+  }, [userId]);
 
   useEffect(() => {
-    if (user) {
-      void loadDocuments();
-    } else {
-      setOwnedDocs([]);
-      setSharedDocs([]);
+    if (!userId) {
+      setOwned([]);
+      setShared([]);
+      return;
     }
-  }, [user, loadDocuments]);
+    void loadDocuments();
+    return () => { requestRevision.current += 1; };
+  }, [userId, loadDocuments]);
+
+  function openSearch() {
+    setSearch('');
+    if (!searchDialog.current?.open) searchDialog.current?.showModal();
+    searchInput.current?.focus();
+  }
+
+  useEffect(() => {
+    if (!userId) return;
+    function refreshOnFocus() {
+      void loadDocuments({ background: true });
+    }
+    window.addEventListener('focus', refreshOnFocus);
+    return () => window.removeEventListener('focus', refreshOnFocus);
+  }, [userId, loadDocuments]);
+
+  useEffect(() => {
+    if (!userId) return;
+    function handleSearchShortcut(event: KeyboardEvent) {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        openSearch();
+      }
+    }
+    window.addEventListener('keydown', handleSearchShortcut);
+    return () => window.removeEventListener('keydown', handleSearchShortcut);
+  }, [userId]);
+
+  function navigate(section: Section, docId?: string) {
+    setRoute({ section, docId });
+    setMobileNavOpen(false);
+    window.scrollTo({ top: 0 });
+  }
+
+  async function handleUpload(file: File) {
+    if (uploading) return;
+    if (file.size === 0 || file.size > 10 * 1024 * 1024) {
+      setNotification({ message: file.size === 0 ? 'Choose a file with content.' : 'Choose a file under 10 MB.', error: true });
+      return;
+    }
+    setNotification(null);
+    setUploading(true);
+    try {
+      const result = await uploadDocument(file);
+      navigate('documents');
+      setNotification({ message: `Uploaded ${result.filename}` });
+      await loadDocuments();
+    } catch (error) {
+      setNotification({ message: error instanceof ApiError ? error.message : 'Unable to upload the document.', error: true });
+    } finally {
+      setUploading(false);
+    }
+  }
 
   async function handleSignOut() {
     await signOutAll();
     setUser(null);
-    setRoute({ view: 'vault' });
-    setMobileNavOpen(false);
-  }
-
-  function navigateTo(next: ActiveRoute) {
-    setRoute(next);
-    setMobileNavOpen(false);
+    setNotification(null);
+    navigate('overview');
   }
 
   if (!authReady) {
-    return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center">
-        <p className="text-sm text-slate-500">Loading TrustVault…</p>
-      </div>
-    );
+    return <div className="vault-loading" role="status"><LockKeyhole size={22} /> Loading TrustVault…</div>;
   }
+  if (!user) return <AuthScreen onAuthenticated={(session) => { setUser(session); navigate('overview'); }} />;
 
-  if (!user) {
-    return (
-      <AuthScreen
-        onAuthenticated={(authenticatedUser) => {
-          setUser(authenticatedUser);
-          setRoute({ view: 'vault' });
-        }}
-      />
-    );
-  }
-
-  const breadcrumbLabel =
-    route.view === 'vault'
-      ? 'Documents'
-      : route.view === 'audit'
-        ? 'Audit Trail'
-        : 'Document Details';
+  const currentSection = navigation.find((item) => item.id === route.section)!;
+  const accountName = user.name || user.email.split('@')[0];
+  const initials = accountName.split(/[\s._-]+/).slice(0, 2).map((part) => part.charAt(0)).join('').toUpperCase();
+  const searchable = [...owned, ...shared];
+  const query = search.trim().toLowerCase();
+  const matches = searchable.filter((doc) =>
+    [doc.filename, doc.ownerName, doc.ownerEmail].some((value) => value?.toLowerCase().includes(query)),
+  );
+  const openDocument = (id: string) => navigate(route.section, id);
+  const chooseFile = () => uploadInput.current?.click();
 
   return (
-    <div className="min-h-screen bg-slate-50 flex">
-      {/* Desktop Sidebar (248px) */}
-      <aside className="hidden md:flex md:flex-col md:w-64 bg-white border-r border-slate-200 shrink-0">
-        <div className="h-16 px-6 flex items-center border-b border-slate-200">
-          <button
-            type="button"
-            onClick={() => navigateTo({ view: 'vault' })}
-            className="flex items-center gap-2.5 text-base font-semibold tracking-tight text-slate-900 whitespace-nowrap"
-          >
-            <Lock className="w-4 h-4 text-blue-700" aria-hidden="true" />
-            <span>TrustVault</span>
-          </button>
-        </div>
-
-        <nav className="flex-1 px-3 py-5 space-y-1" aria-label="Vault navigation">
-          <button
-            type="button"
-            onClick={() => navigateTo({ view: 'vault' })}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
-              route.view === 'vault' || route.view === 'document'
-                ? 'bg-slate-100 text-slate-900'
-                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-            }`}
-          >
-            <FolderLock className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>Documents</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => navigateTo({ view: 'audit' })}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
-              route.view === 'audit'
-                ? 'bg-slate-100 text-slate-900'
-                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-            }`}
-          >
-            <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>Audit Trail</span>
-          </button>
+    <div className="vault-layout">
+      {mobileNavOpen && <button className="vault-scrim" aria-label="Close navigation" onClick={() => setMobileNavOpen(false)} />}
+      <aside className={`vault-sidebar ${mobileNavOpen ? 'is-open' : ''}`}>
+        <button type="button" className="vault-brand" onClick={() => navigate('overview')}>
+          <span className="vault-brand-mark"><LockKeyhole size={19} /></span>
+          <span>TrustVault<small>Secure workspace</small></span>
+        </button>
+        <nav className="vault-navigation" aria-label="Workspace navigation">
+          <p>Workspace</p>
+          {navigation.map(({ id, label, icon: Icon }) => (
+            <button type="button" key={id} aria-current={route.section === id ? 'page' : undefined}
+              onClick={() => navigate(id)}>
+              <Icon size={18} aria-hidden="true" /><span>{label}</span>
+              {route.section === id && <ChevronRight className="vault-nav-arrow" size={15} aria-hidden="true" />}
+            </button>
+          ))}
         </nav>
-
-        <div className="p-4 border-t border-slate-200">
-          <div className="px-2 pb-3">
-            <p className="text-sm font-medium text-slate-900 truncate">
-              {user.name ?? user.email}
-            </p>
-            <p className="text-xs text-slate-500 truncate">
-              {user.email} · {user.role === 'ADMIN' ? 'Admin' : 'User'}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={handleSignOut}
-            className="w-full inline-flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors whitespace-nowrap"
-          >
-            <LogOut className="w-4 h-4" aria-hidden="true" />
-            <span>Sign out</span>
-          </button>
+        <div className="vault-profile">
+          <span className="vault-avatar" aria-hidden="true">{initials}</span>
+          <div><strong>{accountName}</strong><small>{user.role === 'ADMIN' ? 'Administrator' : 'Member'}</small></div>
+          <button type="button" className="vault-signout" aria-label="Sign out" title="Sign out" onClick={() => void handleSignOut()}><LogOut size={16} /></button>
         </div>
       </aside>
 
-      {/* Mobile Navigation Drawer */}
-      {mobileNavOpen && (
-        <div className="fixed inset-0 z-40 md:hidden flex">
-          <div
-            className="fixed inset-0 bg-slate-900/40"
-            onClick={() => setMobileNavOpen(false)}
-            aria-hidden="true"
-          />
-          <aside className="relative w-64 max-w-[80vw] bg-white h-full flex flex-col border-r border-slate-200 z-50">
-            <div className="h-14 px-4 flex items-center justify-between border-b border-slate-200">
-              <span className="flex items-center gap-2 text-base font-semibold text-slate-900">
-                <Lock className="w-4 h-4 text-blue-700" aria-hidden="true" />
-                <span>TrustVault</span>
-              </span>
-              <button
-                type="button"
-                onClick={() => setMobileNavOpen(false)}
-                aria-label="Close navigation menu"
-                className="p-2 text-slate-500 hover:text-slate-900"
-              >
-                <X className="w-5 h-5" aria-hidden="true" />
-              </button>
-            </div>
-            <nav className="flex-1 px-3 py-4 space-y-1" aria-label="Mobile vault navigation">
-              <button
-                type="button"
-                onClick={() => navigateTo({ view: 'vault' })}
-                className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium ${
-                  route.view === 'vault' || route.view === 'document'
-                    ? 'bg-slate-100 text-slate-900'
-                    : 'text-slate-600'
-                }`}
-              >
-                <FolderLock className="w-4 h-4" aria-hidden="true" />
-                <span>Documents</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => navigateTo({ view: 'audit' })}
-                className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium ${
-                  route.view === 'audit'
-                    ? 'bg-slate-100 text-slate-900'
-                    : 'text-slate-600'
-                }`}
-              >
-                <ShieldCheck className="w-4 h-4" aria-hidden="true" />
-                <span>Audit Trail</span>
-              </button>
-            </nav>
-            <div className="p-4 border-t border-slate-200">
-              <p className="text-xs text-slate-500 truncate mb-2">
-                {user.email} · {user.role === 'ADMIN' ? 'Admin' : 'User'}
-              </p>
-              <button
-                type="button"
-                onClick={handleSignOut}
-                className="w-full inline-flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm font-medium text-slate-700 hover:bg-slate-100"
-              >
-                <LogOut className="w-4 h-4" aria-hidden="true" />
-                <span>Sign out</span>
-              </button>
-            </div>
-          </aside>
-        </div>
-      )}
-
-      {/* Main Content Shell */}
-      <div className="flex-1 flex flex-col min-w-0">
-        <header className="h-14 md:h-16 bg-white border-b border-slate-200 px-4 md:px-8 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={() => setMobileNavOpen(true)}
-              aria-label="Open navigation menu"
-              className="md:hidden p-2 -ml-2 text-slate-600 hover:text-slate-900"
-            >
-              <Menu className="w-5 h-5" aria-hidden="true" />
-            </button>
-            <div className="flex items-center gap-2 text-sm truncate">
-              <span className="text-slate-400">Vault</span>
-              <span className="text-slate-300" aria-hidden="true">/</span>
-              <h1 className="font-semibold text-slate-900 truncate">{breadcrumbLabel}</h1>
-            </div>
+      <div className="vault-main">
+        <header className="vault-topbar">
+          <div className="vault-breadcrumb">
+            <button type="button" className="vault-icon-button vault-menu-toggle" aria-label="Open navigation" aria-expanded={mobileNavOpen} onClick={() => setMobileNavOpen(true)}><Menu size={20} /></button>
+            <span className="vault-crumb-root">Workspace</span><ChevronRight className="vault-crumb-root" size={14} aria-hidden="true" />
+            <span>{currentSection.label}</span>
+            {route.docId && <><ChevronRight size={14} aria-hidden="true" /><span>Details</span></>}
           </div>
-
-          <div className="text-xs text-slate-500 whitespace-nowrap shrink-0 hidden sm:block">
-            {user.email} · {user.role === 'ADMIN' ? 'Admin' : 'User'}
+          <div className="vault-topbar-actions">
+            <button className="vault-search-trigger" type="button" aria-label="Find documents" onClick={openSearch}>
+              <Search size={17} /><span>Find documents</span><kbd>⌘ / Ctrl K</kbd>
+            </button>
+            <button className="vault-button primary" type="button" disabled={uploading} onClick={chooseFile}><Upload size={16} /><span>{uploading ? 'Uploading…' : 'Upload'}</span></button>
+            <input ref={uploadInput} type="file" hidden onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = '';
+              if (file) void handleUpload(file);
+            }} />
           </div>
         </header>
-
-        <main className="flex-1 px-4 py-6 md:px-8 md:py-8 max-w-6xl w-full mx-auto">
-          {route.view === 'vault' && (
-            <DashboardView
-              currentUser={user}
-              owned={ownedDocs}
-              shared={sharedDocs}
-              loading={docsLoading}
-              error={docsError}
-              onRefresh={loadDocuments}
-              onSelectDocument={(docId) => navigateTo({ view: 'document', docId })}
-            />
+        <main className="vault-content">
+          {notification && (
+            <div role={notification.error ? 'alert' : 'status'} className={`vault-notice ${notification.error ? 'error' : ''}`}>
+              <span>{notification.message}</span>
+              <button className="vault-icon-button" type="button" aria-label="Dismiss message" onClick={() => setNotification(null)}><X size={16} /></button>
+            </div>
           )}
-
-          {route.view === 'document' && (
-            <DocumentDetailView
-              docId={route.docId}
-              currentUser={user}
-              onBack={() => navigateTo({ view: 'vault' })}
-              onDocumentDeleted={async () => {
-                navigateTo({ view: 'vault' });
-                await loadDocuments();
-              }}
-            />
+          {docsError && !route.docId && route.section !== 'audit' && (
+            <div role="alert" className="vault-notice error"><span>{docsError}</span><button type="button" className="vault-button secondary" onClick={() => void loadDocuments()}>Retry</button></div>
           )}
-
-          {route.view === 'audit' && <AuditTrailView />}
+          {route.docId ? (
+            <DocumentDetailView key={route.docId} docId={route.docId} currentUser={user}
+              onBack={() => navigate(route.section)}
+              onDocumentDeleted={async () => { navigate(route.section); await loadDocuments(); }} />
+          ) : route.section === 'overview' ? (
+            <WorkspaceOverview owned={owned} shared={shared} loading={loading}
+              onUpload={chooseFile} uploading={uploading} onOpen={openDocument}
+              onDocuments={() => navigate('documents')} onAccess={() => navigate('access')} />
+          ) : route.section === 'documents' ? (
+            <DashboardView owned={owned} shared={shared} loading={loading} onSelectDocument={openDocument} onUpload={chooseFile} />
+          ) : route.section === 'access' ? (
+            <AccessCenter owned={owned} shared={shared} loading={loading} onOpen={openDocument} />
+          ) : (
+            <AuditTrailView />
+          )}
         </main>
       </div>
+
+      <dialog ref={searchDialog} className="vault-search-dialog" aria-labelledby="vault-find-title"
+        onClick={(event) => { if (event.target === event.currentTarget) searchDialog.current?.close(); }}>
+        <div className="vault-dialog-body">
+          <div className="vault-panel-heading">
+            <h2 id="vault-find-title">Find documents</h2>
+            <button type="button" className="vault-icon-button" aria-label="Close search" onClick={() => searchDialog.current?.close()}><X size={18} /></button>
+          </div>
+          <label className="vault-search-field"><Search size={17} aria-hidden="true" />
+            <input ref={searchInput} aria-label="Search filenames or owners" type="search" placeholder="Search filenames or owners" value={search} onChange={(event) => setSearch(event.target.value)} />
+          </label>
+          <p className="vault-search-count" aria-live="polite">{loading ? 'Loading documents…' : `${matches.length} matching document${matches.length === 1 ? '' : 's'}`}</p>
+          <div className="vault-dialog-results">
+            {matches.map((doc) => (
+              <button type="button" key={doc.id} onClick={() => { searchDialog.current?.close(); navigate('documents', doc.id); }}>
+                <FolderClosed size={18} aria-hidden="true" />
+                <span>{doc.filename}<small>{doc.access === 'OWNER' ? 'My documents' : 'Shared with me'}</small></span>
+                <ChevronRight size={16} aria-hidden="true" />
+              </button>
+            ))}
+          </div>
+        </div>
+      </dialog>
     </div>
   );
 }

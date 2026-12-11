@@ -2,6 +2,13 @@
 
 Confidential document-sharing vault built with **React + TypeScript + Vite**, **Express**, **Drizzle ORM + PostgreSQL (Render)**, and **Firebase Authentication** + bcrypt credentials.
 
+## Workspace modules
+
+- **Overview** shows owned file counts, storage use, recent documents, and the incoming permission breakdown derived strictly from documents the signed-in user is authorized to access.
+- **Documents** supports collection filters (`All documents`, `My documents`, `Shared with me`), filename and owner search, and sorting. Press `Ctrl+K` or `Cmd+K` from any signed-in workspace screen to open quick search.
+- **Access Center** shows active recipients for a selected owned file and incoming permissions, linking directly to the document detail page for server-authorized grant and revoke actions.
+- **Audit Trail** supports action and text filters, full hash/metadata inspection, hash-chain verification, and CSV export of the currently filtered events returned by the server (with spreadsheet formula neutralization in `src/lib/csv.ts`).
+
 ## Key Security Properties
 
 - **Server-side authentication & RBAC**: Every protected `/api/*` endpoint enforces `requireAuth` (`src/middleware/auth.ts`), verifying either a Firebase RS256 ID token via Firebase Admin `verifyIdToken(token, true)` or a TrustVault `HttpOnly` / Bearer HS256 session token, and hydrating live user identity & role from PostgreSQL.

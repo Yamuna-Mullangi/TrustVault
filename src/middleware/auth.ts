@@ -326,7 +326,7 @@ export function createRequireAuth(deps: AuthMiddlewareDeps = {}): RequestHandler
         decoded.email_verified === true,
         authTime,
       );
-      const { user: dbUser, isNewUser } = normalizeSyncedResult(synced);
+      const { user: dbUser } = normalizeSyncedResult(synced);
 
       const fullPath = `${req.baseUrl}${req.path}`;
       const isSessionCheck =
@@ -335,7 +335,6 @@ export function createRequireAuth(deps: AuthMiddlewareDeps = {}): RequestHandler
 
       if (
         isSessionCheck &&
-        !isNewUser &&
         recordFirebaseLogin &&
         isFreshFirebaseSignIn(decoded, getNowSeconds())
       ) {

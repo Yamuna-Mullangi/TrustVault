@@ -112,7 +112,32 @@ All items below were executed and observed on the isolated review branch `review
   - Disposable PostgreSQL 19.0 (`localhost:54340`, TLS) with separate non-owner `trustvault_app` vs owner `pgadmin`: verified `trustvault_app` holds only `SELECT, INSERT` on `audit_logs`, refused `UPDATE`/`DELETE`/`TRUNCATE`/`ALTER`, owner `pgadmin` refused `UPDATE`/`DELETE`/`TRUNCATE` by triggers, 2 failed transactions rolled back with 0 stray audit entries, and `verifyAuditLogFromDb()` returned `{ valid: true, totalEntries: 4 }`.
   - `npm.cmd run lint`, `npm.cmd run build`, and `npm.cmd test` (**41/41 passed**).
 
-### 12. Items Pending User Confirmation / Execution
-- *(Not yet run by the user)* Confirm whether `VIEW`-only `415` on PDFs/raster images meets your demo expectations or if server-side image/PDF rendering should be added later.
-- *(Pending user approval)* Rotate previously shared credentials (`SQL_PASSWORD`, `AUTH_SESSION_SECRET`, Firebase key `c1bef3a4...`), apply `trustvault_app` role separation + `trg_prevent_audit_log_truncate` to production PostgreSQL, and run read-only verification queries on production.
-- *(Pending user approval)* Merge `review/audit-login-events` into `main`, push to GitHub, redeploy Render/Vercel, and keep the GitHub repository private until the challenge deadline.
+### 12. Items Pending User Confirmation / Execution (Prior Branch)
+- *(Completed after `20893fe` merge)* `review/audit-login-events` was fast-forwarded onto `main` and deployed cleanly to Render and Vercel; user rotated cloud secrets separately.
+- *(Still pending on production PostgreSQL)* Applying `trustvault_app` role separation + `trg_prevent_audit_log_truncate` on production SQL and verifying production DB catalog privileges.
+
+---
+
+## Advanced UI Integration & Final Security Verification (`review/advanced-ui`)
+
+### 13. Comparing & Merging `TrustVault-Advanced.zip` + First-Time Google Login Fix
+- **Prompt / Request**: Extract `TrustVault-Advanced.zip` beside `c:\trustvault` (`20893fe`), compare file-by-file, integrate the redesigned Auth screen, responsive workspace shell, Vault Overview, Document Library (`Ctrl+K` quick search), Access Center, and Audit Explorer (including CSV formula neutralization) on a separate review branch (`review/advanced-ui`), fix first-time Google sign-in to record both `USER_REGISTERED` and `USER_LOGIN`, verify `VIEW` vs `DOWNLOAD` and disposable PostgreSQL DB locks/E2E, run desktop/mobile browser checks, and update documentation.
+- **Differences & Pitfalls Found**:
+  1. Comparing `TrustVault-Advanced.zip` against `20893fe` confirmed all backend routes, authorization, DB schema/SQL, Firebase integration, and automated tests were identical, while the ZIP added `WorkspaceOverview.tsx`, `vaultArtwork.ts`, `public/images/vault-lock.webp`, redesigned `AuthScreen.tsx`, `App.tsx`, `DashboardView.tsx`, `AuditTrailView.tsx`, `DocumentDetailView.tsx` layout hooks, `src/index.css`, and README module docs.
+  2. **First-time Google sign-in missing `USER_LOGIN`**: `src/middleware/auth.ts` gated `recordFirebaseLogin()` with `!isNewUser`, and `src/db/users.ts` (`recordFirebaseLoginIfNew`) treated an existing `USER_REGISTERED` row at the same `authTime` as already logged (`inArray(auditLogs.action, ['USER_LOGIN', 'USER_REGISTERED'])`), causing new Google users to get `USER_REGISTERED` without `USER_LOGIN`.
+  3. **Focus reload & Audit CSV testability**: In `src/App.tsx`, `window` focus events triggered full `loading` spinner resets; in `src/components/AuditTrailView.tsx`, the CSV formula neutralizer lived inline inside the React component and text search excluded raw action enum names (`VIEW_METADATA`, `USER_LOGIN`, etc.).
+- **Changes Made on `review/advanced-ui`**:
+  - Added `public/images/vault-lock.webp`, `src/lib/vaultArtwork.ts`, `src/components/WorkspaceOverview.tsx`, `src/lib/csv.ts`, `tests/csv.test.ts`, and updated `src/index.css`, `src/App.tsx`, `src/components/AuthScreen.tsx`, `src/components/DashboardView.tsx`, `src/components/DocumentDetailView.tsx`, and `src/components/AuditTrailView.tsx`.
+  - Switched `App.tsx` focus refreshes to `{ background: true }` and expanded `AuditTrailView.tsx` search across `entry.action`, `actorId`, `documentId`, and `prevHash`.
+  - Removed `!isNewUser` in `src/middleware/auth.ts` and restricted `recordFirebaseLoginIfNew()` (`src/db/users.ts`) to check `eq(auditLogs.action, 'USER_LOGIN')`, so first-time Google sign-in emits one `USER_REGISTERED` and one `USER_LOGIN` without duplicating under concurrent calls, retries, refreshes, or token refreshes.
+  - Updated `tests/auth.firebase.test.ts` with a concurrent async first-time Google sign-in regression test and added `tests/csv.test.ts`.
+- **Verification Actually Observed (`review/advanced-ui`)**:
+  - `npm.cmd run lint` (`tsc --noEmit`): passed (`0` errors).
+  - `npm.cmd run build` (`vite build`): passed (`dist/assets/index-Do9gIUik.css`, `dist/assets/index-BKJDQNka.js`).
+  - `npm.cmd test`: **44/44 passed** (in-memory repositories + mocked Firebase ID tokens + unit tests).
+  - **Disposable PostgreSQL 19.0 E2E & DB Role Immutability**: Initialized ephemeral TLS-enabled PostgreSQL 19 cluster, pushed Drizzle schema as `pgadmin`, applied `src/db/sql/lock_audit_log_permissions.sql` for separate non-owner role `trustvault_app`, verified `SELECT`/`INSERT` work while `UPDATE`/`DELETE`/`TRUNCATE` raise PostgreSQL errors and rolled-back transactions leave `0` stray rows, and ran full private upload, `VIEW` preview (`200` text / `415` PDF), `DOWNLOAD` original bytes, immediate post-revocation `404` on exact previously working URLs, owner-only controls, admin audit scope (`ALL` without file read access), and `verifyAuditChain` (`15` entries, `valid: true`).
+  - **Headless Chrome Desktop (`1440×900`) & Mobile (`390×844`) Checks**: Served real `dist/` + Express API backed by disposable PostgreSQL 19 (`http://127.0.0.1:3101`), tested `AuthScreen`, file upload, `Overview`, `Documents`, `Ctrl+K` quick search, `Access Center`, `DocumentDetailView` share & `VIEW`-only preview (`Download` hidden), `Audit Trail` action filter, CSV export, `Verify chain`, event detail modal, mobile navigation drawer, and zero horizontal overflow (`scrollWidth <= innerWidth`).
+- **Outstanding / Requires User Approval**:
+  - Live interactive Google Sign-In UI flow on `review/advanced-ui` was not exercised against Google OAuth popups (covered in backend integration tests with mocked decoded Firebase tokens).
+  - Production database role separation (`trustvault_app` / `lock_audit_log_permissions.sql`) remains unverified on production SQL.
+  - Merging `review/advanced-ui` into `main`, pushing/deploying to Render & Vercel, changing GitHub repo visibility, and submitting the challenge form remain left to user approval.

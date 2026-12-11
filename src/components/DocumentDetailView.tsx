@@ -251,7 +251,7 @@ export function DocumentDetailView({
     return (
       <div className="bg-white border border-slate-200 rounded-xl p-8 space-y-4" aria-busy="true">
         <div className="h-6 w-64 bg-slate-100 rounded animate-pulse" />
-        <div className="h-4 w-96 bg-slate-100 rounded animate-pulse" />
+        <div className="h-4 w-96 max-w-full bg-slate-100 rounded animate-pulse" />
       </div>
     );
   }
@@ -265,7 +265,7 @@ export function DocumentDetailView({
           className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900"
         >
           <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-          <span>Back to Vault</span>
+          <span>Back</span>
         </button>
         <div role="alert" className="mt-6 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg p-4">
           {error ?? 'Document not found.'}
@@ -283,7 +283,7 @@ export function DocumentDetailView({
   const showDownloadButton = isOwner || permission === 'DOWNLOAD';
 
   return (
-    <div className="space-y-6">
+    <div className="vault-section-stack vault-document-detail">
       <div>
         <button
           type="button"
@@ -291,7 +291,7 @@ export function DocumentDetailView({
           className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900 transition-colors"
         >
           <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-          <span>Back to Vault</span>
+          <span>Back</span>
         </button>
       </div>
 
@@ -299,9 +299,9 @@ export function DocumentDetailView({
       <section className="bg-white border border-slate-200 rounded-xl p-6 lg:p-8">
         <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-6">
           <div className="min-w-0">
-            <h2 className="text-2xl font-semibold text-slate-900 tracking-tight break-words">
+            <h1 className="text-2xl font-semibold text-slate-900 tracking-tight break-words">
               {doc.filename}
-            </h2>
+            </h1>
             <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-500">
               <span>Owner: {isOwner ? 'You' : doc.ownerEmail ?? doc.ownerId}</span>
               <span aria-hidden="true">·</span>
@@ -328,7 +328,7 @@ export function DocumentDetailView({
               type="button"
               disabled={viewerBusy !== null}
               onClick={handleViewInline}
-              className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap"
+              className="vault-button primary"
             >
               <Eye className="w-4 h-4" aria-hidden="true" />
               <span>{viewerBusy === 'view' ? 'Loading...' : 'View'}</span>
@@ -362,7 +362,7 @@ export function DocumentDetailView({
         {confirmingDelete && (
           <div className="mt-5 p-4 rounded-lg bg-red-50 border border-red-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <p className="text-sm text-red-800">
-              Soft-delete <span className="font-medium">{doc.filename}</span>? All access will be blocked immediately and recorded in the audit trail.
+              Delete <span className="font-medium">{doc.filename}</span>? All access will be blocked immediately and recorded in the audit trail.
             </p>
             <div className="flex items-center gap-2 shrink-0">
               <button
@@ -469,7 +469,7 @@ export function DocumentDetailView({
             </h3>
             <p className="mt-1 text-sm text-slate-500">
               {isOwner
-                ? 'Grant another registered TrustVault user View or Download access. Re-sharing with a revoked recipient clears their revocation timestamp.'
+                ? 'Grant view or download access to a registered TrustVault user.'
                 : 'As an admin, you can inspect and revoke active shares on this document.'}
             </p>
           </div>
@@ -540,7 +540,7 @@ export function DocumentDetailView({
 
             {shares.length === 0 ? (
               <p className="mt-2 text-sm text-slate-500">
-                No active shares. Only you and vault admins can access this document.
+                No active shares. Only the owner can open this document.
               </p>
             ) : (
               <ul className="mt-3 divide-y divide-slate-100">

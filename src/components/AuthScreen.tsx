@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Lock, ArrowRight } from 'lucide-react';
+import { LockKeyhole, ArrowRight, ShieldCheck } from 'lucide-react';
+import { vaultArtworkUrl } from '../lib/vaultArtwork.ts';
 import { logOut, signInWithGoogle } from '../lib/firebase.ts';
 import {
   ApiError,
@@ -102,50 +103,21 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col lg:flex-row">
-      {/* Left architectural overview panel */}
-      <div className="lg:w-[46%] bg-slate-900 text-slate-100 px-8 py-12 lg:px-14 lg:py-16 flex flex-col justify-between">
-        <div>
-          <div className="flex items-center gap-2.5 text-white font-semibold tracking-tight text-lg">
-            <Lock className="w-5 h-5 text-blue-400" aria-hidden="true" />
-            <span>TrustVault</span>
-          </div>
-
-          <div className="mt-14 max-w-md">
-            <h1 className="text-3xl lg:text-4xl font-semibold tracking-tight text-white leading-tight [text-wrap:balance]">
-              Controlled document access, backed by a verifiable audit trail.
-            </h1>
-            <p className="mt-4 text-sm lg:text-base text-slate-300 leading-relaxed">
-              Store sensitive files in PostgreSQL, enforce view and download permissions on every server request, and revoke recipient access immediately.
-            </p>
-          </div>
+    <div className="vault-auth">
+      <section className="vault-auth-visual">
+        <img src={vaultArtworkUrl} alt="" fetchPriority="high" />
+        <div className="vault-brand vault-auth-brand">
+          <span className="vault-brand-mark"><LockKeyhole size={19} /></span>
+          <span>TrustVault</span>
         </div>
-
-        <div className="mt-12 pt-8 border-t border-slate-800 grid grid-cols-1 sm:grid-cols-3 gap-6 text-sm">
-          <div>
-            <p className="font-medium text-white">Server-enforced</p>
-            <p className="mt-1 text-slate-400 text-xs leading-relaxed">
-              Every metadata and file byte request verifies ownership or active shares.
-            </p>
-          </div>
-          <div>
-            <p className="font-medium text-white">Instant revocation</p>
-            <p className="mt-1 text-slate-400 text-xs leading-relaxed">
-              Revoked shares immediately return not found with zero cached copies.
-            </p>
-          </div>
-          <div>
-            <p className="font-medium text-white">Hash-chained logs</p>
-            <p className="mt-1 text-slate-400 text-xs leading-relaxed">
-              Every action is written transactionally with SHA-256 chain verification.
-            </p>
-          </div>
+        <div className="vault-auth-story">
+          <h1>Control who can access your files.</h1>
+          <p>Share confidential documents, revoke access when it changes, and review who did what in the audit trail.</p>
         </div>
-      </div>
-
-      {/* Right authentication workspace */}
-      <main className="flex-1 flex items-center justify-center px-6 py-12 lg:px-14">
-        <div className="w-full max-w-md bg-white border border-slate-200 rounded-xl p-8">
+        <div className="vault-auth-foot"><ShieldCheck size={17} /> Private by default</div>
+      </section>
+      <main className="vault-auth-main">
+        <div className="vault-auth-card">
           <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg" role="tablist" aria-label="Authentication mode">
             <button
               type="button"
@@ -187,8 +159,8 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
             </h2>
             <p className="mt-1 text-sm text-slate-500">
               {mode === 'login'
-                ? 'Use your email credentials or Google account to access your documents.'
-                : 'Accounts start with standard user access and bcrypt-hashed credentials.'}
+                ? 'Welcome back. Sign in to access your workspace.'
+                : 'Get a private workspace for your documents.'}
             </p>
           </div>
 
@@ -254,7 +226,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
             <button
               type="submit"
               disabled={submitting || googleSubmitting}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 whitespace-nowrap"
+              className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#5636c9] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#4828b2] disabled:opacity-50 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 whitespace-nowrap"
             >
               <span>
                 {submitting

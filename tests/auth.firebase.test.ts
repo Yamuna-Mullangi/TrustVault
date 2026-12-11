@@ -919,3 +919,357 @@ test('Shared-document flow produces VIEW_METADATA on metadata, one VIEW per prev
 
   assert.equal(verifyAuditChain(auditEntries).valid, true);
 });
+
+test('VIEW-only receives server-generated preview (no original), DOWNLOAD receives unchanged original, and unrelated/revoked/admin users are denied', async () => {
+  const { app, alice, bob, auditEntries } = createFirebaseTestHarness();
+
+  // Add an unrelated user (Eve) and a non-owner Admin (Frank) via Firebase tokens
+  const eve: SessionUser = {
+    id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+    email: 'eve@trustvault.test',
+    name: 'Eve Stranger',
+    role: 'USER',
+  };
+  const frankAdmin: SessionUser = {
+    id: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
+    email: 'frank-admin@trustvault.test',
+    name: 'Frank Admin',
+    role: 'ADMIN',
+  };
+
+  // Use a separate harness so we can inspect Eve & Admin tokens cleanly
+  const docs: Array<{
+    id: string;
+    ownerId: string;
+    filename: string;
+    mimeType: string;
+    sizeBytes: number;
+    fileBytes: Buffer;
+    deletedAt: Date | null;
+    createdAt: Date;
+    updatedAt: Date;
+  }> = [];
+  const shares: Array<{
+    id: string;
+    documentId: string;
+    userId: string;
+    permission: 'VIEW' | 'DOWNLOAD';
+    revokedAt: Date | null;
+    createdAt: Date;
+    updatedAt: Date;
+  }> = [];
+  const localAudits: AuditChainEntry[] = [];
+  const usersById = new Map<string, SessionUser>([
+    [alice.id, alice],
+    [bob.id, bob],
+    [eve.id, eve],
+    [frankAdmin.id, frankAdmin],
+  ]);
+
+  const localApp = createApp({
+    authMiddlewareDeps: {
+      findUserById: async (id) => usersById.get(id) ?? null,
+    },
+    authzRepo: {
+      async findDocumentById(docId) {
+        const d = docs.find((x) => x.id === docId);
+        return d
+          ? { id: d.id, ownerId: d.ownerId, filename: d.filename, deletedAt: d.deletedAt }
+          : null;
+      },
+      async findActiveShare(docId, userId) {
+        const s = shares.find(
+          (x) => x.documentId === docId && x.userId === userId && x.revokedAt === null,
+        );
+        return s ? { id: s.id, permission: s.permission, revokedAt: s.revokedAt } : null;
+      },
+    },
+    documentsRepo: {
+      async createDocumentWithAudit(input) {
+        const now = new Date();
+        const created = {
+          id: crypto.randomUUID(),
+          ownerId: input.ownerId,
+          filename: input.filename,
+          mimeType: input.mimeType,
+          sizeBytes: input.fileBytes.length,
+          fileBytes: Buffer.from(input.fileBytes),
+          deletedAt: null,
+          createdAt: now,
+          updatedAt: now,
+        };
+        docs.push(created);
+        return {
+          id: created.id,
+          ownerId: created.ownerId,
+          filename: created.filename,
+          mimeType: created.mimeType,
+          sizeBytes: created.sizeBytes,
+          createdAt: created.createdAt,
+          updatedAt: created.updatedAt,
+        };
+      },
+      async listAccessibleDocuments() {
+        return { owned: [], shared: [], documents: [] };
+      },
+      async getDocumentMetadata(docId) {
+        const d = docs.find((x) => x.id === docId && x.deletedAt === null);
+        return d
+          ? {
+              id: d.id,
+              ownerId: d.ownerId,
+              filename: d.filename,
+              mimeType: d.mimeType,
+              sizeBytes: d.sizeBytes,
+              createdAt: d.createdAt,
+              updatedAt: d.updatedAt,
+            }
+          : null;
+      },
+      async getDocumentContent(docId) {
+        const d = docs.find((x) => x.id === docId && x.deletedAt === null);
+        return d
+          ? {
+              id: d.id,
+              ownerId: d.ownerId,
+              filename: d.filename,
+              mimeType: d.mimeType,
+              sizeBytes: d.sizeBytes,
+              fileBytes: d.fileBytes,
+              createdAt: d.createdAt,
+              updatedAt: d.updatedAt,
+            }
+          : null;
+      },
+      async recordAccessAudit(actorId, action, documentId, metadata) {
+        const prevHash =
+          localAudits.length > 0 ? localAudits[localAudits.length - 1].hash : null;
+        const createdAt = new Date();
+        localAudits.push({
+          id: crypto.randomUUID(),
+          seq: localAudits.length + 1,
+          actorId,
+          action,
+          documentId,
+          metadata,
+          createdAt,
+          hash: computeAuditHash({
+            prevHash,
+            actorId,
+            action,
+            documentId,
+            metadata,
+            createdAt,
+          }),
+          prevHash,
+        });
+      },
+      async findUserByEmail(email) {
+        for (const u of usersById.values()) {
+          if (u.email === email) return { id: u.id, email: u.email, name: u.name };
+        }
+        return null;
+      },
+      async listActiveShares() {
+        return [];
+      },
+      async upsertShareWithAudit(input) {
+        const now = new Date();
+        const existing = shares.find(
+          (x) =>
+            x.documentId === input.docId &&
+            x.userId === input.targetUser.id &&
+            x.revokedAt === null,
+        );
+        if (existing) {
+          existing.permission = input.permission;
+          existing.updatedAt = now;
+          return {
+            created: false,
+            reactivated: false,
+            share: {
+              ...existing,
+              email: input.targetUser.email,
+              name: input.targetUser.name,
+            },
+          };
+        }
+        const row = {
+          id: crypto.randomUUID(),
+          documentId: input.docId,
+          userId: input.targetUser.id,
+          permission: input.permission,
+          revokedAt: null,
+          createdAt: now,
+          updatedAt: now,
+        };
+        shares.push(row);
+        return {
+          created: true,
+          reactivated: false,
+          share: {
+            ...row,
+            email: input.targetUser.email,
+            name: input.targetUser.name,
+          },
+        };
+      },
+      async revokeShareWithAudit(input) {
+        const row = shares.find(
+          (x) =>
+            x.documentId === input.docId &&
+            x.userId === input.targetUserId &&
+            x.revokedAt === null,
+        );
+        if (!row) return null;
+        row.revokedAt = new Date();
+        return { ...row, email: '', name: null };
+      },
+      async softDeleteDocumentWithAudit() {
+        return null;
+      },
+    },
+  });
+
+  const aliceToken = signSessionToken(alice);
+  const bobToken = signSessionToken(bob);
+  const eveToken = signSessionToken(eve);
+  const adminToken = signSessionToken(frankAdmin);
+
+  // Fixture 1: Large text file (>32 KB) with UTF-8 BOM & CRLF
+  const textPayload = Buffer.from(
+    `\uFEFFLine 1\r\n${'A'.repeat(40 * 1024)}\r\nTAIL_MARKER`,
+    'utf8',
+  );
+  const textUp = await request(localApp)
+    .post('/api/documents')
+    .set('Authorization', `Bearer ${aliceToken}`)
+    .attach('file', textPayload, {
+      filename: 'notes.txt',
+      contentType: 'text/plain',
+    });
+  assert.equal(textUp.status, 201);
+  const textDocId = textUp.body.document.id as string;
+
+  // Fixture 2: Harmless binary/PDF fixture
+  const pdfPayload = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n', 'utf8');
+  const pdfUp = await request(localApp)
+    .post('/api/documents')
+    .set('Authorization', `Bearer ${aliceToken}`)
+    .attach('file', pdfPayload, {
+      filename: 'sample.pdf',
+      contentType: 'application/pdf',
+    });
+  assert.equal(pdfUp.status, 201);
+  const pdfDocId = pdfUp.body.document.id as string;
+
+  // Grant Bob VIEW on both documents
+  await request(localApp)
+    .post(`/api/documents/${textDocId}/shares`)
+    .set('Authorization', `Bearer ${aliceToken}`)
+    .send({ email: bob.email, permission: 'VIEW' });
+  await request(localApp)
+    .post(`/api/documents/${pdfDocId}/shares`)
+    .set('Authorization', `Bearer ${aliceToken}`)
+    .send({ email: bob.email, permission: 'VIEW' });
+
+  // 1. Unrelated user (Eve) and unshared Admin (Frank) get 404 (neither preview nor original)
+  assert.equal(
+    (await request(localApp).get(`/api/documents/${textDocId}/content`).set('Authorization', `Bearer ${eveToken}`)).status,
+    404,
+  );
+  assert.equal(
+    (await request(localApp).get(`/api/documents/${pdfDocId}/content`).set('Authorization', `Bearer ${adminToken}`)).status,
+    404,
+  );
+
+  // 2. VIEW recipient on text fixture gets server-generated preview (NOT original bytes, no-store, no original route)
+  const bobTextPreview = await request(localApp)
+    .get(`/api/documents/${textDocId}/content`)
+    .set('Authorization', `Bearer ${bobToken}`)
+    .buffer(true);
+  assert.equal(bobTextPreview.status, 200);
+  assert.equal(bobTextPreview.headers['cache-control'], 'no-store');
+  assert.equal(bobTextPreview.headers['x-content-type-options'], 'nosniff');
+  assert.equal(bobTextPreview.headers['x-trustvault-preview'], 'server-generated');
+  assert.match(bobTextPreview.headers['content-type'], /^text\/plain/);
+  assert.ok(bobTextPreview.text.includes('Line 1'));
+  assert.ok(!bobTextPreview.text.includes('TAIL_MARKER')); // truncated preview, original withheld
+  assert.notEqual(Buffer.compare(Buffer.from(bobTextPreview.text, 'utf8'), textPayload), 0);
+  assert.equal(
+    (await request(localApp).get(`/api/documents/${textDocId}/content?download=1`).set('Authorization', `Bearer ${bobToken}`)).status,
+    403,
+  );
+
+  // 3. VIEW recipient on unsupported PDF fixture gets clear 415 message, NEVER original bytes, and zero VIEW audit log
+  const auditsBeforePdfPreview = localAudits.length;
+  const bobPdfPreview = await request(localApp)
+    .get(`/api/documents/${pdfDocId}/content`)
+    .set('Authorization', `Bearer ${bobToken}`);
+  assert.equal(bobPdfPreview.status, 415);
+  assert.equal(bobPdfPreview.headers['cache-control'], 'no-store');
+  assert.equal(bobPdfPreview.body.previewSupported, false);
+  assert.match(bobPdfPreview.body.error, /original file is withheld/i);
+  assert.ok(!JSON.stringify(bobPdfPreview.body).includes('%PDF-1.4'));
+  assert.equal(localAudits.length, auditsBeforePdfPreview);
+
+  // 4. Revoking Bob's share immediately blocks the preview (404)
+  await request(localApp)
+    .delete(`/api/documents/${textDocId}/shares/${bob.id}`)
+    .set('Authorization', `Bearer ${aliceToken}`);
+  assert.equal(
+    (await request(localApp).get(`/api/documents/${textDocId}/content`).set('Authorization', `Bearer ${bobToken}`)).status,
+    404,
+  );
+
+  // 5. Upgrading Bob to DOWNLOAD delivers the byte-for-byte unchanged original
+  await request(localApp)
+    .post(`/api/documents/${textDocId}/shares`)
+    .set('Authorization', `Bearer ${aliceToken}`)
+    .send({ email: bob.email, permission: 'DOWNLOAD' });
+  await request(localApp)
+    .post(`/api/documents/${pdfDocId}/shares`)
+    .set('Authorization', `Bearer ${aliceToken}`)
+    .send({ email: bob.email, permission: 'DOWNLOAD' });
+
+  const bobTextDownload = await request(localApp)
+    .get(`/api/documents/${textDocId}/content?download=1`)
+    .set('Authorization', `Bearer ${bobToken}`)
+    .buffer(true)
+    .parse((res, cb) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (c: Buffer) => chunks.push(c));
+      res.on('end', () => cb(null, Buffer.concat(chunks)));
+    });
+  assert.equal(bobTextDownload.status, 200);
+  assert.equal(Buffer.compare(bobTextDownload.body as Buffer, textPayload), 0);
+
+  const bobPdfDownload = await request(localApp)
+    .get(`/api/documents/${pdfDocId}/content?download=1`)
+    .set('Authorization', `Bearer ${bobToken}`)
+    .buffer(true)
+    .parse((res, cb) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (c: Buffer) => chunks.push(c));
+      res.on('end', () => cb(null, Buffer.concat(chunks)));
+    });
+  assert.equal(bobPdfDownload.status, 200);
+  assert.equal(Buffer.compare(bobPdfDownload.body as Buffer, pdfPayload), 0);
+
+  // Owner also still downloads unchanged original
+  const ownerDownload = await request(localApp)
+    .get(`/api/documents/${textDocId}/content?download=1`)
+    .set('Authorization', `Bearer ${aliceToken}`)
+    .buffer(true)
+    .parse((res, cb) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (c: Buffer) => chunks.push(c));
+      res.on('end', () => cb(null, Buffer.concat(chunks)));
+    });
+  assert.equal(ownerDownload.status, 200);
+  assert.equal(Buffer.compare(ownerDownload.body as Buffer, textPayload), 0);
+
+  assert.equal(verifyAuditChain(auditEntries).valid, true);
+  assert.equal(verifyAuditChain(localAudits).valid, true);
+  void app;
+});

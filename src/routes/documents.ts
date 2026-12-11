@@ -10,6 +10,7 @@ import {
 import {
   buildContentDisposition,
   drizzleDocumentsRepository,
+  generateViewOnlyPreview,
   MAX_DOCUMENT_BYTES,
   normalizeMimeType,
   resolveSafeInlineMimeType,
@@ -255,6 +256,44 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps = {}): Router {
         res.status(403).json({
           error: 'Forbidden: Download permission is required for this action.',
         });
+        return;
+      }
+
+      if (!canDownload) {
+        const preview = generateViewOnlyPreview(
+          doc.fileBytes,
+          doc.mimeType,
+          doc.filename,
+        );
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+
+        if (!preview.supported) {
+          res.status(415).json({
+            error: preview.reason,
+            previewSupported: false,
+          });
+          return;
+        }
+
+        await documentsRepo.recordAccessAudit(user.id, 'VIEW', doc.id, {
+          resource: 'preview',
+          filename: doc.filename,
+          sizeBytes: doc.sizeBytes,
+          permission: access.permission,
+          truncated: preview.truncated,
+        });
+
+        res.setHeader('Content-Type', preview.contentType);
+        res.setHeader(
+          'Content-Disposition',
+          buildContentDisposition('inline', `preview-${doc.filename}.txt`),
+        );
+        res.setHeader('Content-Length', String(preview.previewBytes.length));
+        res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+        res.setHeader('X-TrustVault-Preview', 'server-generated');
+
+        res.status(200).send(preview.previewBytes);
         return;
       }
 

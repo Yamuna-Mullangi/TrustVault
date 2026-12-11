@@ -392,12 +392,15 @@ test('Active Share grants scoped access with non-owner VIEW audit log, and revok
     .set('Authorization', `Bearer ${tokenB}`);
   assert.equal(deniedDownload.status, 403);
 
-  // User B can stream inline content (200 + VIEW audit log)
+  // User B can stream server-generated preview (200 + VIEW audit log, NOT raw original bytes)
   const viewContent = await request(app)
     .get(`/api/documents/${docId}/content`)
     .set('Authorization', `Bearer ${tokenB}`);
   assert.equal(viewContent.status, 200);
-  assert.equal(viewContent.text, 'Shared architecture blueprint');
+  assert.equal(viewContent.headers['cache-control'], 'no-store');
+  assert.equal(viewContent.headers['x-trustvault-preview'], 'server-generated');
+  assert.ok(viewContent.text.includes('Shared architecture blueprint'));
+  assert.notEqual(viewContent.text, 'Shared architecture blueprint');
 
   // Revoke User B's share -> immediately hidden from list and returns 404 on metadata & content
   shareRecord.revokedAt = new Date();

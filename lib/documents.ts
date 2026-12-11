@@ -10,6 +10,7 @@ import {
 import { writeAuditLog } from './audit.ts';
 
 export const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024; // 10 MiB
+export const MAX_PREVIEW_TEXT_BYTES = 32 * 1024; // 32 KiB server preview cap
 
 export interface DocumentMetadata {
   id: string;
@@ -181,6 +182,102 @@ export function buildContentDisposition(
 
 export function buildInlineContentDisposition(filename: string): string {
   return buildContentDisposition('inline', filename);
+}
+
+const PREVIEWABLE_APPLICATION_MIME_TYPES = new Set([
+  'application/json',
+  'application/xml',
+  'application/javascript',
+  'application/x-javascript',
+  'application/ecmascript',
+]);
+
+export type ViewOnlyPreviewResult =
+  | {
+      supported: true;
+      contentType: 'text/plain; charset=utf-8';
+      previewBytes: Buffer;
+      truncated: boolean;
+    }
+  | {
+      supported: false;
+      reason: string;
+    };
+
+/**
+ * Generates a server-derived inline preview for `VIEW`-only recipients so the
+ * original `fileBytes` are never delivered on the inline view endpoint.
+ *
+ * Supported formats: UTF-8 text-based files (`text/*`, `application/json`,
+ * `application/xml`, and script types downgraded to plain text). Binary formats
+ * (PDF, raster images, archives, executables) are refused without falling back
+ * to the original bytes.
+ */
+export function generateViewOnlyPreview(
+  fileBytes: Buffer,
+  mimeType: string,
+  filename: string,
+): ViewOnlyPreviewResult {
+  const normalized = normalizeMimeType(mimeType);
+  const isTextFamily =
+    normalized.startsWith('text/') ||
+    PREVIEWABLE_APPLICATION_MIME_TYPES.has(normalized);
+
+  if (!isTextFamily) {
+    return {
+      supported: false,
+      reason: `Safe server-generated preview is not supported for ${normalized} files in View-only mode. The original file is withheld; request Download permission from the owner.`,
+    };
+  }
+
+  if (fileBytes.includes(0)) {
+    return {
+      supported: false,
+      reason:
+        'This file contains binary data that cannot be safely previewed in View-only mode. The original file is withheld; request Download permission from the owner.',
+    };
+  }
+
+  const decoded = new TextDecoder('utf-8', { fatal: false })
+    .decode(fileBytes)
+    .replace(/^\uFEFF/, '')
+    .replace(/\r\n?/g, '\n');
+
+  let previewBody = decoded;
+  let truncated = false;
+  if (Buffer.byteLength(decoded, 'utf8') > MAX_PREVIEW_TEXT_BYTES) {
+    // Slice cleanly by Unicode code points without splitting surrogate pairs
+    let byteCount = 0;
+    let endIdx = 0;
+    for (const ch of decoded) {
+      const chBytes = Buffer.byteLength(ch, 'utf8');
+      if (byteCount + chBytes > MAX_PREVIEW_TEXT_BYTES) {
+        truncated = true;
+        break;
+      }
+      byteCount += chBytes;
+      endIdx += ch.length;
+    }
+    previewBody = decoded.slice(0, endIdx);
+  }
+
+  const safeName = sanitizeFilename(filename);
+  const header =
+    `[TrustVault View-Only Preview — Original file withheld]\n` +
+    `File: ${safeName}\n` +
+    `Type: ${normalized}\n` +
+    (truncated ? 'Status: Truncated to 32 KB preview\n' : '') +
+    `---\n`;
+  const footer = truncated
+    ? '\n\n[... Preview truncated. Request Download permission from the owner for the full file. ...]'
+    : '';
+
+  return {
+    supported: true,
+    contentType: 'text/plain; charset=utf-8',
+    previewBytes: Buffer.from(`${header}${previewBody}${footer}`, 'utf8'),
+    truncated,
+  };
 }
 
 export const drizzleDocumentsRepository: DocumentsRepository = {

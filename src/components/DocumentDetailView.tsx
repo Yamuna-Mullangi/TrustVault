@@ -28,6 +28,7 @@ interface PreviewState {
   contentType: string;
   textContent?: string;
   objectUrl?: string;
+  message?: string;
 }
 
 export function DocumentDetailView({
@@ -128,9 +129,17 @@ export function DocumentDetailView({
         setPreview({ kind: 'binary', contentType });
       }
     } catch (err) {
-      setActionError(
-        err instanceof ApiError ? err.message : 'Unable to view document.',
-      );
+      if (err instanceof ApiError && err.status === 415) {
+        setPreview({
+          kind: 'binary',
+          contentType: detail.document.mimeType,
+          message: err.message,
+        });
+      } else {
+        setActionError(
+          err instanceof ApiError ? err.message : 'Unable to view document.',
+        );
+      }
     } finally {
       setViewerBusy(null);
     }
@@ -435,10 +444,16 @@ export function DocumentDetailView({
 
             {preview.kind === 'binary' && (
               <div className="p-5 rounded-lg bg-slate-50 border border-slate-200 text-sm text-slate-600">
-                Inline preview is unavailable for <span className="font-mono text-xs">{preview.contentType}</span> files.
-                {showDownloadButton
-                  ? ' Use the Download button above to save a local copy.'
-                  : ' Your current permission is View only.'}
+                {preview.message ? (
+                  <p>{preview.message}</p>
+                ) : (
+                  <>
+                    Inline preview is unavailable for <span className="font-mono text-xs">{preview.contentType}</span> files.
+                    {showDownloadButton
+                      ? ' Use the Download button above to save a local copy.'
+                      : ' Your current permission is View only.'}
+                  </>
+                )}
               </div>
             )}
           </div>

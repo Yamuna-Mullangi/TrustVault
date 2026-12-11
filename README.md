@@ -51,17 +51,24 @@ Copy [`.env.example`](.env.example) to `.env` and fill in your values:
    ```bash
    npm install
    ```
-2. **Push schema to PostgreSQL**:
+2. **Push schema to PostgreSQL (as `SQL_ADMIN_USER`)**:
    ```bash
    npx drizzle-kit push --config=src/db/drizzle.config.ts
    ```
-3. **Run TypeScript check, build, and automated tests**:
+3. **Apply append-only `audit_logs` privileges and triggers (required separate SQL step)**:
+   Create a separate non-owner runtime role (`SQL_USER`, e.g. `trustvault_app`) distinct from `SQL_ADMIN_USER`, then run [`src/db/sql/lock_audit_log_permissions.sql`](src/db/sql/lock_audit_log_permissions.sql) as `SQL_ADMIN_USER`:
+   ```bash
+   psql "host=$SQL_HOST port=$SQL_PORT dbname=$SQL_DB_NAME user=$SQL_ADMIN_USER sslmode=require" \
+     -f src/db/sql/lock_audit_log_permissions.sql
+   ```
+   *(If your `SQL_USER` is not named `trustvault_app`, replace `trustvault_app` in that SQL file before running. Note: managed databases where `SQL_USER` equals the table owner rely on the `trg_prevent_audit_log_mutation` / `trg_prevent_audit_log_truncate` triggers, whereas separating `SQL_USER` from `SQL_ADMIN_USER` additionally enforces PostgreSQL `REVOKE UPDATE, DELETE, TRUNCATE` privilege boundaries and prevents `ALTER TABLE` / `DROP TRIGGER` by the app role.)*
+4. **Run TypeScript check, build, and automated tests**:
    ```bash
    npm run lint
    npm run build
    npm test
    ```
-4. **Start local dev server** (open `http://localhost:3000` in your browser so `localhost` matches Firebase Authorized Domains):
+5. **Start local dev server** (open `http://localhost:3000` in your browser so `localhost` matches Firebase Authorized Domains):
    ```bash
    npm run dev
    ```

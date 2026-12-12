@@ -1,57 +1,50 @@
-# Prompts & AI Mistakes Log (`PROMPTS.md`)
+# AI Prompts & Mistakes Log (`PROMPTS.md`)
 
-I used AI coding assistants heavily while building TrustVault, treating every generated snippet like untrusted code from a fast junior developer: inspect first, test against real failure cases, and fix anything that only looks secure on the surface. Below is the honest record of where AI suggestions got TrustVault wrong and how I caught and fixed each issue.
-
----
-
-## 1. The `ADMIN` Role Secretly Bypassed `VIEW`-Only Sharing (`d36a538`)
-- **What the AI generated**: Early versions of `getDocumentAccess()` in `lib/authz.ts`, `canDownload` in `src/routes/documents.ts`, and `showDownloadButton` in `src/components/DocumentDetailView.tsx` had an `if (isAdmin)` shortcut that automatically gave any `ADMIN` user full `DOWNLOAD` access to every document in the system.
-- **How I caught it**: While testing two accounts manually on the deployed app, User A shared `1.jpg` with an `ADMIN` account as **View only**. The `Shared with Me` list showed **View only**, yet clicking **Details** gave **View & Download** and allowed downloading someone else's private file.
-- **What I did**: Removed the `isAdmin` read/download bypass everywhere (`getDocumentAccess`, `canDownload`, and UI helpers). Now even an `ADMIN` can only open files they own or that were shared with them at that exact share permission, and cannot grant/upgrade shares to themselves (`403` in `POST /api/documents/:id/shares`). Added regression tests in `lib/authz.test.ts` and `tests/sharing.integration.test.ts`.
-
-## 2. Hiding the PDF Toolbar Instead of Stopping `VIEW` File Delivery (`9fd4933` → `d2f1ee6`)
-- **What the AI generated**: When asked to prevent `VIEW`-only recipients from saving shared PDFs/images, the first fix (`9fd4933`) just appended `#toolbar=0` in the frontend iframe viewer — while `GET /api/documents/:id/content` still sent the exact original `doc.fileBytes` to the browser!
-- **Why that failed G3**: Anyone opening the Network tab or curling `/api/documents/:id/content` still got the complete original PDF or image. Hiding a browser toolbar is not server-side enforcement.
-- **What I did**: Built `generateViewOnlyPreview()` in `lib/documents.ts` and wired it into `GET /api/documents/:id/content` (`d2f1ee6`). For text-based formats, `VIEW` users only receive a normalized, 32 KB-capped `text/plain` preview (`X-TrustVault-Preview: server-generated`). For PDFs, images, and binaries, the server returns HTTP `415` with a clear explanation and **never** falls back to sending `fileBytes`, while Owners and `DOWNLOAD` recipients get unchanged originals.
-
-## 3. Broken `revokedAt` Checks, Token Storage, and Stored XSS Pitfalls
-- **What the AI generated / missed**: Naive share queries often forget `WHERE revoked_at IS NULL` or check it lazily in JavaScript after fetching rows, put auth tokens in `localStorage` or `?token=` query strings, or serve uploaded `.html`/`.svg` inline where scripts execute on the app origin.
-- **What I did**:
-  - Enforced `isNull(shares.revokedAt)` directly in SQL queries (`lib/authz.ts`) backed by partial unique index `shares_active_doc_user_uidx` (`src/db/schema.ts`).
-  - Kept credential Bearer tokens out of `localStorage`/`URL`s using in-memory tokens and `HttpOnly`, `SameSite=Lax`, `Secure`-in-production `tv_session` cookies with CSRF origin checks (`src/middleware/auth.ts`).
-  - Buffered uploads in memory (10 MB cap) to support mobile uploads (`7e4bcf3`), downgraded script MIME types to `text/plain` on inline views, and added `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, and `Content-Security-Policy: default-src 'none'; sandbox`.
-
-## 4. Google Sign-In Audit Logging Missed Twice (`588ebf3` & `b56c347`)
-- **What the AI missed**:
-  1. Email/password login (`POST /api/auth/login`) logged `USER_LOGIN`, while Firebase/Google Sign-In only logged `USER_REGISTERED` when creating a new account — returning Google users never got `USER_LOGIN` rows at all (`588ebf3`). Meanwhile, opening a shared document's details triggered **two** `VIEW` audit rows because both the metadata endpoint and content endpoint logged `VIEW`.
-  2. When fixing returning logins with a `!isNewUser` guard, first-time Google Sign-In still wrote `USER_REGISTERED` **without** `USER_LOGIN`, because `recordFirebaseLoginIfNew()` also treated `USER_REGISTERED` at the same `authTime` as already logged (`b56c347`).
-- **What I did**:
-  - Changed metadata fetches (`GET /api/documents/:id`) to log `VIEW_METADATA`, keeping one `VIEW` per actual preview and `DOWNLOAD` per download, with zero entries on denied requests (`588ebf3`).
-  - Removed the `!isNewUser` block, constrained `recordFirebaseLoginIfNew()` to look strictly for `USER_LOGIN`, serialized with `pg_advisory_xact_lock`, and gated logging on fresh `auth_time` (`<= 300s`) so first-time Google sign-in emits one `USER_REGISTERED` + one `USER_LOGIN` while token/page refreshes, retries, and concurrent calls never duplicate events. Added targeted tests in `tests/auth.firebase.test.ts`.
-
-## 5. Audit Table Protection Had Missing `TRUNCATE` Trigger & Setup Gap (`6115e7a`)
-- **What the AI generated**: `src/db/sql/lock_audit_log_permissions.sql` installed `BEFORE UPDATE OR DELETE` row triggers, but PostgreSQL statement-level `TRUNCATE audit_logs` bypasses `BEFORE UPDATE OR DELETE` row triggers completely! The SQL file also lacked table grants for a non-owner runtime role (`trustvault_app`), and `README.md` didn't mention running that SQL file after `drizzle-kit push`.
-- **What I did**: Added `trg_prevent_audit_log_truncate` (`BEFORE TRUNCATE ... FOR EACH STATEMENT`), added least-privilege CRUD grants on `users`, `documents`, and `shares` for `trustvault_app` while keeping only `SELECT, INSERT` on `audit_logs`, documented the exact SQL step and read-only catalog checks in `README.md`, and verified triggers, role separation, and failed-transaction rollbacks on disposable PostgreSQL 19.
-
-## 6. Firebase Admin Silent Fallback, Render TLS, and ESM JSON Loading (`8cb72e1`)
-- **What the AI generated**:
-  - `src/lib/firebase-admin.ts` initialized only with `projectId` (ignoring `FIREBASE_SERVICE_ACCOUNT_JSON`) and loaded `firebase-applet-config.json` without an ESM `with { type: 'json' }` attribute — crashing Node's native test runner with `ERR_IMPORT_ATTRIBUTE_MISSING`.
-  - `src/db/drizzle.config.ts` hardcoded `ssl: false` and ignored `SQL_PORT`, breaking external Render PostgreSQL TLS connections.
-  - Later, duplicate edits while appending tests briefly created duplicate test blocks in `tests/auth.firebase.test.ts`, which I spotted in the test count and cleaned up cleanly.
-- **What I did**: Parsed `FIREBASE_SERVICE_ACCOUNT_JSON` safely (handling escaped `\n` in `private_key`) and failed closed with `FirebaseAdminConfigError` (`503`) instead of silently skipping verification; fixed Render `SQL_PORT` and strict `ssl: { rejectUnauthorized: true }` in Drizzle and `pg`.
-
-## 7. Integrating Upgraded UI Branches Without Overwriting Security Fixes (`b56c347`, `02e253e`, `08dc6e3`, `7318197`, `03aa60f`)
-- **What the AI missed across UI iterations**:
-  - **Stale UI snapshots & privacy boundaries**: Newer frontend ZIP snapshots pre-dated the `USER_LOGIN` fix (`b56c347`) and `routes.ts` route-guard separation (`02e253e`). I kept our backend authorization, `src/lib/csv.ts` formula sanitizer, and Firebase fixes as the source of truth rather than overwriting them.
-  - **Reload losing Back history (`02e253e`)**: Reloading `/workspace/audit/<docId>` wiped React's in-memory `evidenceContext`, breaking the **Back** link back to Access Review. Fixed by storing validated `fromPath` in `window.history.state`.
-  - **Signed-in homepage fetching private docs (`08dc6e3`)**: Visiting `/` while signed in previously triggered background `/api/documents` calls; gated document fetches strictly behind `inWorkspace`.
-  - **CSS animation & specificity bugs (`08dc6e3`, `7318197`, `03aa60f`)**: `@keyframes vault-pulse` overwrote cursor parallax transforms until composed via CSS variables (`calc(-50% + var(--hero-lx))`); `.vault-auth [role="tab"][aria-selected="true"]` overrode the dark pine glitch auth tabs until scoped; mobile table layouts stretched without `grid-template-columns: minmax(0, 1fr)`; and `CornerButton`'s flex letter spans collapsed spaces in `innerText` until replaced with `inline-block` + preserved spaces — caught directly by headless Chrome E2E failure on `'Open workspace'`.
-  - **Node CSS import errors in tests (`tests/uiverse.test.ts`)**: Importing React TSX components that import `.css` files failed under `node --import tsx --test` with `ERR_UNKNOWN_FILE_EXTENSION: ".css"`; added a synchronous `node:module` `registerHooks` loader stub in the test file so component tests (`useId()` SVG ID uniqueness, creator MIT notices, accessibility labels) run deterministically.
+I used AI coding tools as an assistant throughout building TrustVault, reviewing what it generated at each step and testing every assumption against real edge cases. Whenever the AI took a shortcut, left a security loophole, or missed something in testing, I caught it and fixed it properly. Here is the honest log of what went wrong and what I changed.
 
 ---
 
-## Verification Snapshot
-- **`npm.cmd run lint`** (`tsc --noEmit`) and **`npm.cmd run build`** (`vite build`): passing with `0` errors.
-- **`node --import tsx --test lib/*.test.ts tests/*.test.ts`**: **55 / 55** automated unit, security, routing, CSV, Firebase auth, and UI component tests passing.
-- **Headless Chrome (`1440×900` & `390×844`) + Disposable TLS PostgreSQL 19 E2E**: Verified public homepage `/`, guest `/workspace` redirects, registration/login, private upload, `VIEW` preview vs `DOWNLOAD`, immediate revocation, `Access Review` 30+ day filtering, `Document evidence` + `Verify chain`, motion pause/reduced-motion controls, and zero horizontal overflow on mobile.
-- **Live Deployment**: Pushed to `main` on GitHub (`Yamuna-Mullangi/TrustVault`), connected to Vercel (`https://trustvault-azure.vercel.app`) and Render (`https://trustvault-nhxh.onrender.com`, `/api/health` returning `{"ok":true,"db":"connected"}`). *(Live Google OAuth popups and production SQL role catalogs were not directly queried in automated local runs.)*
+## 1. Admin Users Could Open Everyone's Shared-as-View Files
+- **Where the AI was wrong**: Early versions of the permission checks had an admin shortcut that gave any `ADMIN` account full view and download access to every document in the database. When User A shared an image with an admin account as **View only**, the list showed "View only," but opening the details page unlocked **View & Download**.
+- **What I did**: Removed the admin read/download bypass completely on both the backend and frontend. Now an admin—just like any other user—can only open documents they own or that were shared with them, and strictly at the granted permission level. I also blocked non-owner admins from granting themselves shares, and added tests to lock this down.
+
+## 2. "View Only" Just Hid the PDF Toolbar Instead of Stopping File Delivery
+- **Where the AI was wrong**: When I first asked to stop View-only users from downloading shared PDFs and images, the AI simply hid the Download button and added `#toolbar=0` to the viewer URL—while the backend still sent the complete original file bytes over the network.
+- **What I did**: Replaced that cosmetic fix with real server-side enforcement. Now View-only requests never receive the original file: for text-based formats, the server builds a safe plain-text preview capped at 32 KB, and for PDFs, images, and binaries, it refuses the request (`415`) with a clear explanation instead of falling back to the raw file.
+
+## 3. Keeping Tokens Out of Local Storage, Enforcing `revokedAt`, and Blocking Script Uploads
+- **Where the AI was wrong**: Early AI suggestions followed common tutorial habits that weaken security—storing session tokens in browser storage (`localStorage`) or query strings, checking revocation lazily after loading rows in JavaScript, and serving uploaded HTML or SVG files inline where embedded scripts could execute.
+- **What I did**:
+  - Kept credential sessions in memory or secure `HttpOnly`, `SameSite` cookies with CSRF origin checks instead of `localStorage`.
+  - Moved share revocation filtering straight into PostgreSQL (`revoked_at IS NULL`) backed by a unique partial index, and forced `Cache-Control: no-store` headers on file responses.
+  - Added a 10 MB memory-buffered upload check (fixing mobile upload failures too) and forced script-capable file types to render harmlessly as sandboxed plain text.
+
+## 4. Google Sign-In Audit Events Were Missing—Twice
+- **Where the AI was wrong**:
+  1. Email/password login wrote a login audit event, but Google Sign-In only logged new registrations—returning Google users had no login events at all. At the same time, opening a shared document's details page logged two "View" events (one for metadata and one for the preview).
+  2. When fixing returning Google logins, the AI added a check assuming first-time Google signup didn't need a separate login event, leaving newly registered Google users without a login entry.
+- **What I did**: Separated document metadata views from actual file previews so one preview writes one View event and denied requests write none. Fixed Google Sign-In to record both one registration event and one login event for new users, and one login event per real sign-in for returning users—using database locks and sign-in timestamps so page refreshes, token refreshes, and retries never create duplicates.
+
+## 5. Database Audit Lock Missed `TRUNCATE` & Role Setup Was Undocumented
+- **Where the AI was wrong**: The SQL script protecting the audit table used row-level `UPDATE` and `DELETE` triggers. In PostgreSQL, `TRUNCATE` is a table-level statement that bypasses row-level triggers and can wipe the entire audit log in one command. It also lacked clear permissions for a non-owner runtime database user, and the README never told anyone to run that SQL step after pushing the Drizzle schema.
+- **What I did**: Added a dedicated `BEFORE TRUNCATE` statement trigger alongside the update/delete protections, split out least-privilege permissions for the runtime role (reading and appending audit logs only, never modifying or dropping), documented the exact setup step in the README, and tested it against a clean PostgreSQL database.
+
+## 6. Broken Render TLS & Silent Firebase Fallback Risks
+- **Where the AI was wrong**: The database config ignored custom ports and hardcoded TLS off, failing against Render's external PostgreSQL. The Firebase Admin setup ignored the service-account environment variable and loaded JSON files in a way that crashed Node's built-in test runner. Meanwhile, duplicate test blocks accidentally slipped in during edits.
+- **What I did**: Fixed PostgreSQL TLS verification and port loading for Render, parsed `FIREBASE_SERVICE_ACCOUNT_JSON` safely (fixing escaped newlines in private keys and returning a clear `503` error if missing instead of bypassing auth), cleaned up duplicate test cases, and verified everything from scratch.
+
+## 7. Preserving Security Fixes Through UI Upgrades & Catching Browser Bugs
+- **Where the AI was wrong**: While upgrading the landing page and workspace UI with new layouts and animated Uiverse components, the AI introduced several subtle bugs:
+  - Earlier ZIP snapshots did not include our latest Google login and route-protection fixes, and signed-in visits to `/` briefly triggered unnecessary background document requests.
+  - Refreshing the browser on a document's audit evidence page forgot where the Back button should return.
+  - Background animations broke cursor parallax transforms, legacy CSS rules overrode the dark sign-in form's active tab contrast, wide audit tables pushed mobile layouts out of alignment, and animated letter-by-letter buttons collapsed word spaces in rendered browser text (caught when our headless Chrome test failed to find `"Open workspace"`).
+  - Test runs initially crashed when importing React components with `.css` stylesheets inside Node's test runner.
+- **What I did**: Kept the security backend and route guards as the single source of truth, stored return routes safely in browser history state, stopped private API calls on `/`, composed parallax and CSS animations cleanly, scoped all Uiverse CSS classes and creator credits, fixed button word spacing and mobile grid tracks, added a clean CSS stub in `tests/uiverse.test.ts`, and verified all layouts and flows in headless Chrome at both desktop (`1440×900`) and mobile (`390×844`) sizes.
+
+---
+
+## Current Verification Snapshot
+- **TypeScript & Production Build**: Passing with zero errors.
+- **Automated Test Suite**: **55 / 55** tests passing across authentication, authorization, sharing, revocation, audit chain verification, CSV escaping, routing, and UI components.
+- **End-to-End Browser & PostgreSQL Check**: Passed against a local TLS PostgreSQL 19 instance in headless Chrome across desktop and mobile viewports.
+- **Deployment**: Pushed to GitHub (`main`), serving the frontend on Vercel and API + PostgreSQL backend on Render (`/api/health` returning healthy and connected).

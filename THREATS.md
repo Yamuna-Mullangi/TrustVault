@@ -1,110 +1,138 @@
-# TrustVault Threat Model (`THREATS.md`)
+# Threat Model (`THREATS.md`)
 
-This document enumerates the primary OWASP Top 10 and vault-specific threats against TrustVault, maps each threat to the exact server-side code that mitigates it, and cites the automated test that verifies the defense.
-
----
-
-## 1. Broken Object Level Authorization / IDOR (OWASP A01 — Gate G1)
-
-- **Threat**: An authenticated attacker (`User B`) guesses or obtains the UUID of a private document owned by `User A` and calls `GET /api/documents/:id` or `GET /api/documents/:id/content` directly.
-- **Mitigation**:
-  - `lib/authz.ts` → `getDocumentAccess(userId, _isAdmin, docId)`: Central fail-closed server-side authorization function. Validates UUID format, verifies the document exists and is not soft-deleted (`deletedAt IS NULL`), checks ownership (`ownerId === userId`), and queries `shares` with `isNull(shares.revokedAt)`. Even `ADMIN` users cannot read unshared private documents.
-  - `src/routes/documents.ts` → `GET /api/documents/:id` and `GET /api/documents/:id/content`: Both invoke `getDocumentAccess()` and return **HTTP `404 Not Found`** whenever `ok: false` so attackers cannot distinguish unauthorized document IDs from non-existent IDs (anti-enumeration).
-  - `src/db/schema.ts` → UUID primary keys (`uuid('id').defaultRandom()`) eliminate sequential ID guessing.
-- **Proof Tests**:
-  - `tests/documents.integration.test.ts` → `G1: User B cannot fetch User A document metadata or content (expects 404, zero data leak)`
-  - `tests/security.e2e.test.ts` → `ATTACK 1: IDOR`
-  - `lib/authz.test.ts` → `getDocumentAccess` unit suite
+This document walks through the ways someone could try to break **TrustVault** — from guessing document IDs and replaying revoked links to tampering with audit rows or forging tokens — and shows the exact server code, database rules, and automated tests that block each one.
 
 ---
 
-## 2. Immediate Revocation Bypass (Gate G2)
+## 1. Accessing Someone Else's Private File (`G1`)
 
-- **Threat**: A recipient whose share was revoked attempts to reuse a bookmarked document URL, cached file response, or stale share record to read metadata or bytes after revocation.
-- **Mitigation**:
-  - `lib/authz.ts` → `drizzleAuthzRepository.findActiveShare()`: Enforces `isNull(shares.revokedAt)` directly in PostgreSQL (`WHERE document_id = $1 AND user_id = $2 AND revoked_at IS NULL LIMIT 1`), backed by the partial unique index `shares_active_doc_user_uidx` in `src/db/schema.ts`.
-  - `lib/documents.ts` → `drizzleDocumentsRepository.revokeShareWithAudit()`: Sets `revokedAt = new Date()` and writes the `REVOKE` audit entry inside a single `db.transaction()`.
-  - `src/routes/documents.ts` → `GET /api/documents/:id/content`: Sets `Cache-Control: no-store` so browsers and intermediate proxies never cache sensitive bytes after revocation.
-- **Proof Tests**:
-  - `tests/sharing.integration.test.ts` → `G2: User B gets 404 immediately after revoke, and re-sharing clears revokedAt and restores access`
-  - `lib/authz.test.ts` → `getDocumentAccess: denies revoked shares (revokedAt IS NOT NULL)`
+**How someone might try to get in**
+- Sign in as User B, guess or copy a document UUID owned by User A, and request `GET /api/documents/<uuid>` or `GET /api/documents/<uuid>/content` directly in the browser, `curl`, or Postman.
+- Open `/workspace` or `/workspace/audit/<uuid>` while logged out, or expect the public `/` landing page to leak private workspace state.
+- Use an `ADMIN` account to read another user's private document without an explicit share.
 
----
+**How TrustVault stops it**
+- **Fail-closed authorization in [`lib/authz.ts`](lib/authz.ts)**: Every document read passes through `getDocumentAccess(userId, _isAdmin, docId)`. It rejects malformed UUIDs before touching PostgreSQL, verifies `deletedAt IS NULL`, grants access only if `doc.ownerId === userId` or there is an active share (`isNull(shares.revokedAt)`), and deliberately ignores `_isAdmin` for reading private files.
+- **Anti-enumeration `404` responses in [`src/routes/documents.ts`](src/routes/documents.ts)**: Both `GET /api/documents/:id` and `GET /api/documents/:id/content` return **HTTP `404 Not Found`** whenever `ok: false`, so an attacker cannot tell whether a document ID doesn't exist or belongs to someone else.
+- **Auth & route separation**: Every protected `/api/*` endpoint requires `requireAuth` (`401` if unauthenticated). On the frontend, [routes.ts](src/lib/routes.ts) and [App.tsx](src/App.tsx) keep `/` completely isolated from private `/api/documents` calls and redirect signed-out visitors away from `/workspace/*` to `/login`.
+- **Non-guessable IDs**: Primary keys in [schema.ts](src/db/schema.ts) are random PostgreSQL UUIDs (`defaultRandom()`), not incrementing integers.
 
-## 3. Privilege Escalation — Horizontal & Vertical (OWASP A01 — Gates G3 & G4)
-
-- **Threat A (VIEW → DOWNLOAD Escalation, G3)**: A user with `VIEW`-only permission bypasses the hidden Download button in the UI and requests `GET /api/documents/:id/content?download=1` or `?mode=download`.
-- **Threat B (Recipient Mutating Owner Document, G4)**: A shared recipient (even with `DOWNLOAD` permission) calls `POST /api/documents/:id/shares`, `DELETE /api/documents/:id/shares/:userId`, `GET /api/documents/:id/shares`, or `DELETE /api/documents/:id`.
-- **Threat C (Self-Registration as Admin)**: An attacker passes `{ role: "ADMIN" }` during `POST /api/auth/register`.
-- **Mitigation**:
-  - `src/routes/documents.ts` → `GET /api/documents/:id/content`: Evaluates `canDownload = isOwner || access.permission === 'DOWNLOAD'` on the server and returns **HTTP `403 Forbidden`** when `?download=1` is requested by any `VIEW`-only recipient (including `ADMIN`). For inline `VIEW`-only requests (`!canDownload`), `lib/documents.ts` → `generateViewOnlyPreview()` generates a normalized, 32 KB-capped `text/plain` preview for text-based formats (`text/*`, `application/json`, `application/xml`, script types) and returns **HTTP `415`** for binary/PDF/image formats—never delivering the original `fileBytes` or a route to them. *(Note: users who can see a preview on screen can still copy visible text or capture a screenshot.)* (`src/components/DocumentDetailView.tsx` hides the Download button solely for UX.)
-  - `lib/authz.ts` → `requireOwnerOrAdmin(userId, isAdmin, docId)`: Enforced on all mutation endpoints (`POST /:id/shares`, `DELETE /:id/shares/:userId`, `GET /:id/shares`, `DELETE /:id`); never queries `shares` and rejects any non-owner/non-admin with **HTTP `403 Forbidden`**. Additionally, `POST /:id/shares` blocks non-owner Admins from granting or upgrading shares to themselves (`403`).
-  - `src/app.ts` → `POST /api/auth/register`: Hardcodes `role: 'USER'` and ignores any client-supplied `role` field.
-- **Proof Tests**:
-  - `tests/sharing.integration.test.ts` → `G3: VIEW-only user and Admin cannot download unshared/VIEW docs, while Owner always bypasses`
-  - `tests/sharing.integration.test.ts` → `G4: User B (even with active DOWNLOAD share) cannot share, revoke, list shares, or delete User A document (403)`
-  - `tests/security.e2e.test.ts` → `ATTACK 2: Privilege Escalation`
+**Tests that prove it**
+- [`tests/documents.integration.test.ts`](tests/documents.integration.test.ts): `G1: User B cannot fetch User A document metadata or content (expects 404, zero data leak)`
+- [`lib/authz.test.ts`](lib/authz.test.ts): `getDocumentAccess` unit tests covering missing docs, soft-deleted docs, malformed UUIDs, and unshared `ADMIN` denial
+- [`tests/auth.firebase.test.ts`](tests/auth.firebase.test.ts): `1 & 2: Unauthenticated requests and invalid/unconfigured Firebase tokens are rejected` and `3-7: Valid Firebase tokens enforce ownership, VIEW vs DOWNLOAD, immediate revocation, and share authorization`
+- [`tests/security.e2e.test.ts`](tests/security.e2e.test.ts): `ATTACK 1` IDOR checks
+- [`tests/routes.test.ts`](tests/routes.test.ts): unauthenticated `/workspace/*` redirect and public `/` separation
 
 ---
 
-## 4. Audit Log Tampering & Repudiation (OWASP A09)
+## 2. Reusing Access After It Was Revoked (`G2`)
 
-- **Threat**: An attacker or rogue insider attempts to alter, delete, or inject fake entries into `audit_logs` via direct API calls or direct database edits, or causes race-condition forks in the hash chain.
-- **Mitigation**:
-  - `lib/audit.ts` → `writeAuditLog(tx, actorId, action, documentId, metadata)`: Strictly typed to require an active Drizzle `db.transaction` client (`tx`), acquires a PostgreSQL transaction-scoped advisory lock (`pg_advisory_xact_lock`) to serialize concurrent appends, canonicalizes JSON metadata (recursively sorting keys so PostgreSQL `jsonb` key reordering never causes false positives), and computes a SHA-256 hash linking `prevHash` to the current entry's fields.
-  - `lib/audit.ts` → `verifyAuditChain()` & `src/app.ts` → `GET /api/audit/verify`: Walks all rows ordered by monotonic `seq ASC`, verifying genesis `prevHash === null`, each `prevHash === previous.hash`, and recomputed SHA-256 hashes, returning `{ valid: false, brokenAtIndex }` on any modification or deletion.
-  - `src/app.ts` → `rejectAuditMutation`: Explicitly rejects `POST`, `PUT`, `PATCH`, and `DELETE` on `/api/audit` and `/api/audit/:id` with **HTTP `405 Method Not Allowed`**.
-  - `src/db/sql/lock_audit_log_permissions.sql`: Database-level DCL commands revoking `UPDATE`, `DELETE`, and `TRUNCATE` on `public.audit_logs` from `PUBLIC` and the non-owner runtime role (`trustvault_app`), granting only `SELECT, INSERT` on `audit_logs` (and `USAGE, SELECT` on `audit_logs_seq_seq`), plus PostgreSQL triggers (`trg_prevent_audit_log_mutation` `BEFORE UPDATE OR DELETE` and `trg_prevent_audit_log_truncate` `BEFORE TRUNCATE`) that block mutations even for table-owner roles.
-  - `lib/audit.ts` → `listAuditLogsFromDb(userId, isAdmin, limit, documentId)` & `src/app.ts` → `GET /api/audit`: Scopes queries so non-admin owners only see events for documents they own (even when filtering by `?documentId=<uuid>`), validates `documentId` via `isValidUuid()`, and sets `Cache-Control: private, no-store`.
-  - `lib/access-review.ts` → `listOwnedGrants(ownerId)` & `src/app.ts` → `GET /api/access/review`: Returns only active grants (`revokedAt IS NULL`, `deletedAt IS NULL`) on documents owned by the signed-in caller with `Cache-Control: private, no-store`.
-- **Proof Tests**:
-  - `lib/audit.test.ts` → 8 unit tests covering canonical `jsonb` hashing, tampered actions, tampered metadata, deleted middle/genesis entries, and forged hash recomputations
-  - `tests/csv.test.ts` → validates spreadsheet formula neutralization (`=`, `+`, `-`, `@`, `\t`, `\r`, `\n`, leading whitespace/BOM) in exported Audit Explorer CSV cells (`src/lib/csv.ts`)
-  - `tests/access-review.integration.test.ts` → verifies caller-scoped `GET /api/access/review` grants, `GET /api/audit?documentId=` UUID validation & owner scoping, and `no-store` cache headers
-  - `tests/routes.test.ts` → verifies unauthenticated `/workspace/*` route protection (`/signin` redirect) and distinct `/`, `/signin`, and `/signup` routing
-  - `tests/security.e2e.test.ts` → `ATTACK 3: Direct Audit Log Tampering via API` and `ATTACK 4: Cross-user audit snooping`
+**How someone might try to get in**
+- Bookmark `GET /api/documents/<id>/content` while they have access, get revoked by the owner, and immediately replay that exact URL with their still-valid login session.
+- Rely on a stale browser or CDN cache to re-open a previously loaded document preview or download.
+- Exploit an old share row that wasn't cleanly cleaned up when re-sharing or revoking.
 
----
+**How TrustVault stops it**
+- **Live database check on every request**: `findActiveShare()` in [`lib/authz.ts`](lib/authz.ts) queries `WHERE document_id = $1 AND user_id = $2 AND revoked_at IS NULL LIMIT 1`, backed by the partial unique index `shares_active_doc_user_uidx` in [`src/db/schema.ts`](src/db/schema.ts). We do not rely on a separate long-lived share token that keeps working after revocation.
+- **Atomic revoke + audit**: `revokeShareWithAudit()` in [`lib/documents.ts`](lib/documents.ts) sets `revokedAt = new Date()` and writes the `REVOKE` entry inside the same `db.transaction()`.
+- **No-cache headers**: Content and scoped list responses set `Cache-Control: no-store` so browsers and proxies do not serve cached copies after a share is removed.
 
-## 5. Session Hijacking, Credential Stuffing & Token Forgery (OWASP A07)
-
-- **Threat**: An attacker steals a token from browser storage (`localStorage`), forges a JWT with `role: "ADMIN"`, exploits timing differences to enumerate valid emails, or submits weak passwords.
-- **Mitigation**:
-  - `lib/auth.ts` → `hashPassword()` / `verifyPassword()` / `authenticateCredentials()`: Uses bcrypt (`bcryptjs`, cost factor 12) and performs a constant-work dummy bcrypt comparison when an account does not exist to prevent timing-based email enumeration.
-  - `lib/auth.ts` → `signSessionToken()` / `verifySessionToken()`: Signs HS256 JWTs with a server-side secret (`process.env.AUTH_SESSION_SECRET` with a 256-bit `crypto.randomBytes(32)` in-memory fallback) and verifies signatures using `crypto.timingSafeEqual` plus strict expiration (`exp > now`) checks.
-  - `src/middleware/auth.ts` → `createRequireAuth()`: Hydrates `req.session.user` (`id`, `role`) directly from PostgreSQL on every request (for both credentials JWTs and Firebase Admin `verifyIdToken()` tokens), ensuring revocations and role changes take effect immediately.
-  - `src/lib/api.ts`: Keeps credentials Bearer tokens strictly in JS memory (`memoryAuthToken`) and fetches short-lived Firebase ID tokens on demand via `user.getIdToken()`, **never** storing tokens in `localStorage`, `sessionStorage`, or URL query parameters.
-- **Proof Tests**:
-  - `lib/auth.test.ts` → `verifySessionToken rejects tampered role payload and expired tokens`
-  - `tests/security.e2e.test.ts` → `ATTACK 5: Session Hijacking / JWT Role Tampering`
+**Tests that prove it**
+- [`tests/sharing.integration.test.ts`](tests/sharing.integration.test.ts): `G2: User B gets 404 immediately after revoke, and re-sharing clears revokedAt and restores access`
+- [`lib/authz.test.ts`](lib/authz.test.ts): `getDocumentAccess: denies revoked shares (revokedAt IS NOT NULL)` and `getDocumentAccess: resolves active re-share when historical revoked shares exist`
 
 ---
 
-## 6. Stored XSS, Path Traversal & Oversized File Uploads (OWASP A03 / A04)
+## 3. Turning `VIEW`-Only Access Into a Download (`G3`)
 
-- **Threat**: An attacker uploads a malicious HTML/SVG file to execute scripts when viewed inline, uploads a multi-gigabyte payload to exhaust server memory, or injects CRLF/path-traversal characters into the filename.
-- **Mitigation**:
-  - `src/routes/documents.ts` → `uploadMiddleware`: Uses `multer.memoryStorage()` with a hard `10 MB` cap (`MAX_DOCUMENT_BYTES`), returning `413 Payload Too Large` on oversized uploads without touching the filesystem.
-  - `lib/documents.ts` → `sanitizeFilename()`, `resolveSafeInlineMimeType()`, `buildContentDisposition()`: Strips path separators and control/header characters from filenames, downgrades active script MIME types (`text/html`, `image/svg+xml`, `application/javascript`, etc.) to `text/plain; charset=utf-8`, and pairs every content response with `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, and `Content-Security-Policy: default-src 'none'; sandbox`.
-- **Proof Tests**:
-  - `tests/documents.integration.test.ts` → `Upload enforces 10MB limit, rejects unauthenticated requests, and neutralizes inline HTML XSS`
+**How someone might try to get in**
+- Open DevTools, see that the UI hides the Download button for `VIEW`-only shares, and call `GET /api/documents/<id>/content?download=1` or `?mode=download` directly.
+- Grab the inline preview payload from the network tab and save the original file (for example a PDF or original image).
 
----
+**How TrustVault stops it**
+- **Server-side `?download=1` gate**: In [`src/routes/documents.ts`](src/routes/documents.ts), `GET /api/documents/:id/content` checks `canDownload = isOwner || access.permission === 'DOWNLOAD'` on every request and returns **HTTP `403 Forbidden`** when a `VIEW`-only user (including an `ADMIN`) requests a download.
+- **No original bytes sent on inline `VIEW`**: Even without `?download=1`, `generateViewOnlyPreview()` in [`lib/documents.ts`](lib/documents.ts) never sends the raw uploaded `fileBytes` to a `VIEW`-only recipient. UTF-8 text-based files are returned as a normalized, BOM-stripped, 32 KB-capped `text/plain; charset=utf-8` preview (`X-TrustVault-Preview: server-generated`), while binary files (`application/pdf`, images, executables, or NUL-byte content) return **HTTP `415 Unsupported Media Type`** with a clear message and zero fallback to the original bytes.
 
-## 7. Hard-Gate Guarantee Matrix (G1–G5)
-
-| Guarantee | Enforcing Code | Automated Test(s) | Expected Result | Where Verified |
-| --- | --- | --- | --- | --- |
-| **G1 — No unauthorized access** | `lib/authz.ts` (`getDocumentAccess`), `src/routes/documents.ts` (`GET /:id`, `GET /:id/content`), `src/middleware/auth.ts` (`requireAuth`), `src/lib/routes.ts` (`resolveAppRoute`) | `lib/authz.test.ts`; `tests/documents.integration.test.ts` (`G1`); `tests/auth.firebase.test.ts`; `tests/routes.test.ts`; `tests/security.e2e.test.ts` (`ATTACK 1`) | Unauthenticated requests return `401`; unrelated users and unshared `ADMIN` users receive `404` on metadata, preview, and download with zero leaked bytes or audit entries; public `/` never fetches private docs; guests on `/workspace/*` redirect to `/login` | In-memory suite (`55/55` passed, incl. `tests/uiverse.test.ts`); disposable PostgreSQL 19 E2E (`verify-motion-e2e.ts`, passed); local desktop/mobile Chrome E2E (passed) |
-| **G2 — Immediate revocation** | `lib/authz.ts` (`findActiveShare` with `isNull(shares.revokedAt)`), `lib/documents.ts` (`revokeShareWithAudit`), `src/db/schema.ts` (`shares_active_doc_user_uidx`), `Cache-Control: no-store` | `lib/authz.test.ts` (`denies revoked shares`, `resolves active re-share`); `tests/sharing.integration.test.ts` (`G2`); `tests/auth.firebase.test.ts` | Immediately after `DELETE /shares/:userId`, reusing the recipient's session and exact metadata/preview/download URLs returns `404` and removes the item from `Shared with Me`; re-sharing restores only the new permission | In-memory suite (`55/55` passed); disposable PostgreSQL 19 E2E (passed) |
-| **G3 — Permission levels (`VIEW` vs `DOWNLOAD`)** | `src/routes/documents.ts` (`GET /:id/content` `canDownload` gate), `lib/documents.ts` (`generateViewOnlyPreview`), `POST /:id/shares` self-upgrade guard (`403`) | `tests/sharing.integration.test.ts` (`G3`); `tests/auth.firebase.test.ts` (`VIEW-only receives server-generated preview...`); `tests/security.e2e.test.ts` (`ATTACK 2`) | `VIEW` recipients (including `ADMIN`) receive `403` on `?download=1`, receive a 32 KB `text/plain` server preview (`X-TrustVault-Preview: server-generated`) for text files or `415` for PDF/binary/images (never original `fileBytes`), while Owners and `DOWNLOAD` recipients receive the exact unchanged original | In-memory suite (`55/55` passed); local Chrome VIEW/DOWNLOAD E2E (passed) |
-| **G4 — Owner-only / documented Admin moderation** | `lib/authz.ts` (`requireOwnerOrAdmin`), `lib/access-review.ts` (`listOwnedGrants`), `src/routes/documents.ts` (`GET/POST/DELETE /shares`, `DELETE /:id`) | `lib/authz.test.ts` (`requireOwnerOrAdmin`); `tests/access-review.integration.test.ts`; `tests/sharing.integration.test.ts` (`G4`); `tests/auth.firebase.test.ts` | `DOWNLOAD` recipients receive `403` on list-shares, share, revoke, and delete and `0` grants on `/api/access/review`; non-owner `ADMIN` cannot read unshared files (`404`) or self-grant `DOWNLOAD` (`403`), while retaining documented G4 moderation (`revoke` / `delete`) | In-memory suite (`55/55` passed); disposable PostgreSQL 19 E2E (`verify-motion-e2e.ts`, passed) |
-| **G5 — Complete, tamper-evident, DB-enforced audit trail** | `lib/audit.ts` (`writeAuditLog(tx)`, `pg_advisory_xact_lock`, `canonicalizeJson`, `verifyAuditChain`, `listAuditLogsFromDb`), `src/middleware/auth.ts`, `src/db/users.ts` (`recordFirebaseLoginIfNew`), `src/app.ts` (`rejectAuditMutation` HTTP `405`), `src/db/sql/lock_audit_log_permissions.sql`, `src/lib/csv.ts` | `lib/audit.test.ts` (8 tests); `tests/access-review.integration.test.ts`; `tests/auth.firebase.test.ts` (Google first-time + returning `USER_LOGIN`, password login, 1-event-per-action); `tests/csv.test.ts`; `tests/security.e2e.test.ts` (`ATTACK 3`, `ATTACK 4`) | Every auth (`USER_REGISTERED`, `USER_LOGIN`, `USER_LOGIN_FAILED`) and document action (`UPLOAD`, `SHARE`, `VIEW_METADATA`, `VIEW`, `DOWNLOAD`, `REVOKE`, `DELETE`) logs transactionally; failed tx rolls back cleanly; HTTP `405` blocks API edits; PostgreSQL DCL + triggers block `UPDATE`, `DELETE`, `TRUNCATE`; CSV export neutralizes formulas | In-memory suite (`55/55` passed); disposable PostgreSQL 19 E2E + role/trigger/rollback verification (passed); local Chrome Document Evidence check (passed) |
+**Tests that prove it**
+- [`tests/sharing.integration.test.ts`](tests/sharing.integration.test.ts): `G3: VIEW-only user and Admin cannot download unshared/VIEW docs, while Owner always bypasses`
+- [`tests/auth.firebase.test.ts`](tests/auth.firebase.test.ts): `VIEW-only receives server-generated preview (no original), DOWNLOAD receives unchanged original, and unrelated/revoked/admin users are denied`
+- [`tests/security.e2e.test.ts`](tests/security.e2e.test.ts): `ATTACK 2` (`VIEW` → `DOWNLOAD` bypass attempt)
 
 ---
 
-## 8. Known Boundaries & Operational Limits
+## 4. Non-Owners Sharing, Revoking, Deleting, or Admin Self-Promotion (`G4`)
 
-- **In-flight HTTP responses when revocation commits**: Every **new** request runs a fresh `getDocumentAccess()` query (`WHERE revoked_at IS NULL` under PostgreSQL `READ COMMITTED`), so all requests arriving after `DELETE /shares/:userId` commits are refused with `404`. If a file request had already passed `getDocumentAccess()` and started writing its buffered response (`res.send`) when a concurrent revocation committed, that single already-authorized HTTP response finishes transmitting (and its committed `VIEW`/`DOWNLOAD` audit entry records the disclosure), while every subsequent request fails with `404`.
-- **Preview content capture & copying**: Any user authorized to view a `VIEW`-only text preview on screen can still copy visible text, take a screenshot, or photograph the display. Server-side `VIEW` enforcement prevents delivering the original `fileBytes` or downloadable source format (and withholds unsupported binary/PDF/image files with `415`), rather than preventing analog capture of displayed text.
-- **Production verification boundary**: Automated unit/integration tests (`55/55`), disposable PostgreSQL 19 E2E acceptance + `trustvault_app` role/trigger/rollback checks, and desktop/mobile Chrome checks ran locally using synthetic accounts and disposable data. Production PostgreSQL role separation (`trustvault_app` vs table owner) and production `lock_audit_log_permissions.sql` trigger state remain unverified against production SQL from read-only local checks.
+**How someone might try to get in**
+- User B has an active `DOWNLOAD` share and calls `POST /api/documents/<id>/shares`, `DELETE /api/documents/<id>/shares/<userId>`, `GET /api/documents/<id>/shares`, or `DELETE /api/documents/<id>`.
+- Someone signs up passing `{ "role": "ADMIN" }` in `POST /api/auth/register`.
+- A non-owner `ADMIN` uses moderation rights to grant themselves `DOWNLOAD` access on a private file.
+
+**How TrustVault stops it**
+- **Owner/Admin mutation guard**: Every share, list-shares, revoke, and delete handler calls `requireOwnerOrAdmin(userId, isAdmin, docId)` in [`lib/authz.ts`](lib/authz.ts). Having a share (even `DOWNLOAD`) does **not** satisfy this check; recipients receive **HTTP `403 Forbidden`**.
+- **Owner-scoped Access Review**: [`lib/access-review.ts`](lib/access-review.ts) (`listOwnedGrants(ownerId)`) filters exclusively on `documents.ownerId = ownerId`, `deletedAt IS NULL`, and `revokedAt IS NULL`, so recipients see zero outgoing grants.
+- **No self-escalation**: `POST /api/auth/register` hardcodes `role: 'USER'` and ignores any submitted `role` field. In `POST /api/documents/:id/shares`, non-owner `ADMIN` users are explicitly blocked (`403`) from granting or upgrading a share to themselves.
+
+**Tests that prove it**
+- [`tests/sharing.integration.test.ts`](tests/sharing.integration.test.ts): `G4: User B (even with active DOWNLOAD share) cannot share, revoke, list shares, or delete User A document (403)`
+- [`lib/authz.test.ts`](lib/authz.test.ts): `requireOwnerOrAdmin` tests
+- [`tests/access-review.integration.test.ts`](tests/access-review.integration.test.ts): caller-scoped Access Review grants and audit filtering
+
+---
+
+## 5. Forging Identities, Stealing Tokens, XSS & Oversized Uploads
+
+**How someone might try to get in**
+- Put `userId` or `role: "ADMIN"` into a request body, tamper with an HS256 JWT payload, or replay an expired/revoked Firebase token.
+- Upload an `.html` or `.svg` file with `<script>` tags to run JavaScript on TrustVault's origin, inject CRLF/path-traversal characters into filenames, or upload a massive file to crash the server.
+- Inject spreadsheet formulas (`=cmd|...`, `+`, `-`, `@`) into usernames/filenames so opening an exported Audit Trail CSV triggers Excel formulas.
+
+**How TrustVault stops it**
+- **Server-verified identity**: [`src/middleware/auth.ts`](src/middleware/auth.ts) verifies Firebase tokens using `verifyIdToken(token, true)` (checking revocation) and validates HS256 session cookies/tokens with `crypto.timingSafeEqual`, then reloads the user's live `id` and `role` from PostgreSQL on every request. Client-supplied roles or UIDs are ignored.
+- **Memory-only tokens + CSRF checks**: Credentials tokens stay in memory or `HttpOnly`, `SameSite=Lax`, `Secure`-in-production cookies protected on mutations by `X-TrustVault-Client: 1` and strict `Origin`/`Referer` host checks ([`src/middleware/auth.ts`](src/middleware/auth.ts)). Passwords use bcrypt (`bcryptjs`, cost `12`) with dummy timing defense in [`lib/auth.ts`](lib/auth.ts).
+- **Hardened uploads & streaming**: `uploadMiddleware` caps files at `10 MB` (`413` over limit). [`lib/documents.ts`](lib/documents.ts) strips unsafe filename characters, downgrades script-capable MIME types (`text/html`, `image/svg+xml`, JavaScript) to `text/plain; charset=utf-8` on inline reads, and serves content with `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, and `Content-Security-Policy: default-src 'none'; sandbox`.
+- **CSV formula neutralization**: `csvCell()` and `buildAuditCsv()` in [`src/lib/csv.ts`](src/lib/csv.ts) prefix dangerous leading characters (even after leading whitespace/BOM) with `'`.
+
+**Tests that prove it**
+- [`lib/auth.test.ts`](lib/auth.test.ts): bcrypt password verification and tampered/expired JWT rejection
+- [`tests/security.e2e.test.ts`](tests/security.e2e.test.ts): `ATTACK 5` JWT role-tampering check
+- [`tests/documents.integration.test.ts`](tests/documents.integration.test.ts): `Upload enforces 10MB limit, rejects unauthenticated requests, and neutralizes inline HTML XSS`
+- [`tests/csv.test.ts`](tests/csv.test.ts): CSV formula neutralization across whitespace/BOM prefixes
+
+---
+
+## 6. Editing, Deleting, or Hiding Entries in the Audit Log (`G5`)
+
+**How someone might try to get in**
+- Call `DELETE /api/audit/<id>`, `PATCH /api/audit/<id>`, or `POST /api/audit` to erase or forge history.
+- Alter a row or column (`action`, `metadata`, timestamp) directly in PostgreSQL, delete a row in the middle or beginning, or recompute a row's hash without fixing downstream links.
+- Trigger two requests at the same millisecond to fork the `prevHash` chain, or spam session refreshes to bury real login events.
+- Read another user's audit events by passing `?documentId=<userA-doc>` to `GET /api/audit`.
+
+**How TrustVault stops it**
+- **HTTP `405` mutation block**: `rejectAuditMutation` in [`src/app.ts`](src/app.ts) refuses `POST`, `PUT`, `PATCH`, and `DELETE` on `/api/audit*` with `405 Method Not Allowed`.
+- **Transactional advisory locks + SHA-256 chain**: `writeAuditLog(tx, ...)` in [`lib/audit.ts`](lib/audit.ts) requires an active database transaction (rolling back automatically if an action fails), serializes writes with `pg_advisory_xact_lock`, canonicalizes JSON keys (`canonicalizeJson()`) so PostgreSQL `jsonb` key reordering doesn't break hashes, and chains each entry by `seq ASC` via `prevHash`. `verifyAuditChain()` walks every entry and reports exact `brokenAtIndex` / reason on tampering.
+- **Database triggers & least-privilege role**: [`src/db/sql/lock_audit_log_permissions.sql`](src/db/sql/lock_audit_log_permissions.sql) revokes `UPDATE`, `DELETE`, and `TRUNCATE` from `PUBLIC` and `trustvault_app`, grants only `SELECT, INSERT`, and installs `trg_prevent_audit_log_mutation` (`BEFORE UPDATE OR DELETE`) and `trg_prevent_audit_log_truncate` (`BEFORE TRUNCATE`) triggers.
+- **Deduplicated login & clean read/view separation**: `recordFirebaseLoginIfNew()` ([`src/db/users.ts`](src/db/users.ts)) and `isFreshFirebaseSignIn()` ([`src/middleware/auth.ts`](src/middleware/auth.ts)) emit one `USER_REGISTERED` and one `USER_LOGIN` per sign-in (ignoring token/page refreshes and retries). Metadata calls log `VIEW_METADATA`, previews log one `VIEW`, downloads log `DOWNLOAD`, and denied requests never write successful access entries. `GET /api/audit` scopes non-admin callers to their own documents and own user activity.
+
+**Tests that prove it**
+- [`lib/audit.test.ts`](lib/audit.test.ts): 8 unit tests covering canonical `jsonb` hashing, tampered `action`, tampered `metadata`, deleted middle entry, deleted genesis entry, and forged hash recomputation
+- [`tests/auth.firebase.test.ts`](tests/auth.firebase.test.ts): Google first-time & returning login deduplication, password login, and 1-event-per-action checks (`VIEW_METADATA` / `VIEW` / `DOWNLOAD` / zero on denial)
+- [`tests/access-review.integration.test.ts`](tests/access-review.integration.test.ts) & [`tests/security.e2e.test.ts`](tests/security.e2e.test.ts): `ATTACK 3` (API tampering) & `ATTACK 4` (cross-user audit snooping)
+
+---
+
+## 7. Quick Guarantee Summary (G1–G5) & Honest Boundaries
+
+| Guarantee | What stops attackers | Automated tests (`55/55` passing) | Local E2E & PostgreSQL checks |
+| --- | --- | --- | --- |
+| **G1 — Private by default** | `getDocumentAccess()`, `requireAuth`, `404` anti-enumeration, UUID IDs, `/workspace` redirect | `lib/authz.test.ts`, `tests/documents.integration.test.ts`, `tests/auth.firebase.test.ts`, `tests/routes.test.ts`, `tests/security.e2e.test.ts` | Chrome + disposable TLS PostgreSQL 19 E2E (`verify-motion-e2e.ts`) |
+| **G2 — Instant revocation** | `WHERE revoked_at IS NULL`, `revokeShareWithAudit()`, `Cache-Control: no-store` | `lib/authz.test.ts`, `tests/sharing.integration.test.ts`, `tests/auth.firebase.test.ts` | Verified immediate refusal & re-share restore |
+| **G3 — `VIEW` vs `DOWNLOAD`** | Server `canDownload` `403`, `generateViewOnlyPreview()` (text preview / `415` binary) | `tests/sharing.integration.test.ts`, `tests/auth.firebase.test.ts`, `tests/security.e2e.test.ts` | Verified preview withholding original bytes |
+| **G4 — Owners only** | `requireOwnerOrAdmin()` `403`, owner-scoped Access Review, Admin self-share block | `lib/authz.test.ts`, `tests/sharing.integration.test.ts`, `tests/access-review.integration.test.ts` | Verified recipient cannot manage shares or delete |
+| **G5 — Complete tamper-evident audit** | `405` guard, `writeAuditLog(tx)` + `pg_advisory_xact_lock`, SHA-256 chain, DB triggers & DCL | `lib/audit.test.ts`, `tests/auth.firebase.test.ts`, `tests/csv.test.ts`, `tests/security.e2e.test.ts` | Verified DB triggers + `trustvault_app` permissions + `Verify chain` |
+
+**Honest operational limits we explicitly account for:**
+1. **Already in-flight HTTP responses during revocation**: Every request that starts after `DELETE /shares/:userId` commits is immediately refused (`404`). If a file response had already passed `getDocumentAccess()` and started writing its body to the socket when revocation committed concurrently, that single in-progress response completes and its `VIEW`/`DOWNLOAD` audit entry remains logged, while every subsequent request is blocked.
+2. **Analog capture of displayed previews**: Once a user is authorized to view a `VIEW`-only preview on screen, server permissions stop them from fetching the original file bytes or format, not from photographing the monitor or copying visible text.
+3. **Production vs local DB privileges**: All `55` unit/integration tests, headless Chrome checks, and clean PostgreSQL `trustvault_app` vs table-owner trigger/role tests ran locally against disposable TLS PostgreSQL 19 and in-memory test doubles; production Render PostgreSQL triggers should also be checked in read-only SQL catalogs directly against your Render database role configuration.

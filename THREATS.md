@@ -50,11 +50,11 @@ TrustVault is designed around a simple goal: if someone shouldn't see a file, no
 
 **How TrustVault stops it**
 - Hiding the Download button is only a convenience for the user interface. On every file request, the server checks whether the user is the owner or holds a Download share. Any View-only user asking to download gets `403 Forbidden`.
-- Even for inline viewing, View-only users are never sent the raw uploaded file bytes. For readable text formats, the server generates a clean plain-text preview (capped at 32 KB). For PDFs, images, and other binary formats where previewing safely would mean sending the file itself, the server refuses with `415 Unsupported Media Type` and explains why—never falling back to the original file.
+- Even for inline viewing, View-only users are never sent the raw uploaded file bytes. Text formats return a clean 32 KB plain-text preview; valid PDFs and raster images are rendered server-side into watermarked PNG preview images (stripping original metadata and never sending raw PDF or original image files); and unsupported or corrupt binaries return `415 Unsupported Media Type` with zero fallback to the original file.
 
 **How it is tested**
 - `tests/sharing.integration.test.ts` and `tests/security.e2e.test.ts` confirm that View-only users (and admins with View-only access) are blocked (`403`) when attempting to download.
-- `tests/auth.firebase.test.ts` confirms that View-only recipients receive only a server-generated text preview or a `415` refusal, while owners and Download recipients get the exact unchanged original file.
+- `tests/auth.firebase.test.ts` confirms that View-only recipients receive only a server-generated text preview, a watermarked server-rendered PNG preview (distinct from the original file bytes), or a `415` refusal on corrupt/unsupported files, while owners and Download recipients get the exact unchanged original file.
 
 ---
 

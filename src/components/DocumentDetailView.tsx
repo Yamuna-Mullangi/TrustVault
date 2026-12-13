@@ -428,13 +428,24 @@ export function DocumentDetailView({
             )}
 
             {preview.kind === 'image' && preview.objectUrl && (
-              <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 flex justify-center">
-                <img
-                  src={preview.objectUrl}
-                  alt={doc.filename}
-                  referrerPolicy="no-referrer"
-                  className="max-h-96 object-contain rounded"
-                />
+              <div className="space-y-2.5">
+                {!showDownloadButton && (
+                  <p className="text-xs font-medium text-[#334c3e] bg-[#f4f8ed] border border-[#dce4d3] rounded-md px-3 py-1.5">
+                    Server-rendered View-only preview — original file download is disabled.
+                  </p>
+                )}
+                <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 max-h-[640px] overflow-y-auto flex justify-center items-start">
+                  <img
+                    src={preview.objectUrl}
+                    alt={doc.filename}
+                    referrerPolicy="no-referrer"
+                    draggable={showDownloadButton}
+                    onContextMenu={(e) => {
+                      if (!showDownloadButton) e.preventDefault();
+                    }}
+                    className="max-w-full h-auto object-contain rounded select-none"
+                  />
+                </div>
               </div>
             )}
 

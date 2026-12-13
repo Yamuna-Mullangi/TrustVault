@@ -1158,7 +1158,7 @@ test('VIEW-only receives server-generated preview (no original), DOWNLOAD receiv
   assert.equal(textUp.status, 201);
   const textDocId = textUp.body.document.id as string;
 
-  // Fixture 2: Harmless binary/PDF fixture
+  // Fixture 2: Invalid/corrupt binary PDF fixture (verifies 415 without leaking original bytes)
   const pdfPayload = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n', 'utf8');
   const pdfUp = await request(localApp)
     .post('/api/documents')
@@ -1170,15 +1170,45 @@ test('VIEW-only receives server-generated preview (no original), DOWNLOAD receiv
   assert.equal(pdfUp.status, 201);
   const pdfDocId = pdfUp.body.document.id as string;
 
-  // Grant Bob VIEW on both documents
-  await request(localApp)
-    .post(`/api/documents/${textDocId}/shares`)
+  // Fixture 3: Valid renderable PDF (verifies VIEW-only server PNG preview, never %PDF-1.4)
+  const validPdfPayload = Buffer.from(
+    '%PDF-1.4\n1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj\n2 0 obj<< /Type /Pages /Kids [3 0 R] /Count 1 >>endobj\n3 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 4 0 R >>endobj\n4 0 obj<< /Length 21 >>stream\n0 0 0 rg 10 10 80 40 re f\nendstream\nendobj\nxref\n0 5\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \n0000000198 00000 n \ntrailer<< /Size 5 /Root 1 0 R >>\nstartxref\n269\n%%EOF\n',
+    'utf8',
+  );
+  const validPdfUp = await request(localApp)
+    .post('/api/documents')
     .set('Authorization', `Bearer ${aliceToken}`)
-    .send({ email: bob.email, permission: 'VIEW' });
-  await request(localApp)
-    .post(`/api/documents/${pdfDocId}/shares`)
+    .attach('file', validPdfPayload, {
+      filename: 'contract.pdf',
+      contentType: 'application/pdf',
+    });
+  assert.equal(validPdfUp.status, 201);
+  const validPdfDocId = validPdfUp.body.document.id as string;
+
+  // Fixture 4: Valid PNG image (verifies VIEW-only watermarked PNG preview, distinct from original bytes)
+  const { createCanvas } = await import('@napi-rs/canvas');
+  const rawImgCanvas = createCanvas(40, 40);
+  const rawImgCtx = rawImgCanvas.getContext('2d');
+  rawImgCtx.fillStyle = '#275847';
+  rawImgCtx.fillRect(0, 0, 40, 40);
+  const validPngPayload = rawImgCanvas.toBuffer('image/png');
+  const pngUp = await request(localApp)
+    .post('/api/documents')
     .set('Authorization', `Bearer ${aliceToken}`)
-    .send({ email: bob.email, permission: 'VIEW' });
+    .attach('file', validPngPayload, {
+      filename: 'badge.png',
+      contentType: 'image/png',
+    });
+  assert.equal(pngUp.status, 201);
+  const validPngDocId = pngUp.body.document.id as string;
+
+  // Grant Bob VIEW on all four documents
+  for (const id of [textDocId, pdfDocId, validPdfDocId, validPngDocId]) {
+    await request(localApp)
+      .post(`/api/documents/${id}/shares`)
+      .set('Authorization', `Bearer ${aliceToken}`)
+      .send({ email: bob.email, permission: 'VIEW' });
+  }
 
   // 1. Unrelated user (Eve) and unshared Admin (Frank) get 404 (neither preview nor original)
   assert.equal(
@@ -1208,7 +1238,7 @@ test('VIEW-only receives server-generated preview (no original), DOWNLOAD receiv
     403,
   );
 
-  // 3. VIEW recipient on unsupported PDF fixture gets clear 415 message, NEVER original bytes, and zero VIEW audit log
+  // 3. VIEW recipient on unsupported/corrupt PDF fixture gets clear 415 message, NEVER original bytes, and zero VIEW audit log
   const auditsBeforePdfPreview = localAudits.length;
   const bobPdfPreview = await request(localApp)
     .get(`/api/documents/${pdfDocId}/content`)
@@ -1219,6 +1249,45 @@ test('VIEW-only receives server-generated preview (no original), DOWNLOAD receiv
   assert.match(bobPdfPreview.body.error, /original file is withheld/i);
   assert.ok(!JSON.stringify(bobPdfPreview.body).includes('%PDF-1.4'));
   assert.equal(localAudits.length, auditsBeforePdfPreview);
+
+  // 3b. VIEW recipient on valid PDF & image receives server-generated watermarked PNG previews (never original bytes; 403 on download)
+  const bobValidPdfPreview = await request(localApp)
+    .get(`/api/documents/${validPdfDocId}/content`)
+    .set('Authorization', `Bearer ${bobToken}`)
+    .buffer(true)
+    .parse((res, cb) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (c: Buffer) => chunks.push(c));
+      res.on('end', () => cb(null, Buffer.concat(chunks)));
+    });
+  assert.equal(bobValidPdfPreview.status, 200);
+  assert.equal(bobValidPdfPreview.headers['content-type'], 'image/png');
+  assert.equal(bobValidPdfPreview.headers['x-trustvault-preview'], 'server-generated');
+  assert.equal(bobValidPdfPreview.headers['cache-control'], 'no-store');
+  assert.equal((bobValidPdfPreview.body as Buffer).subarray(0, 4).toString('hex'), '89504e47');
+  assert.notEqual(Buffer.compare(bobValidPdfPreview.body as Buffer, validPdfPayload), 0);
+  assert.equal(
+    (await request(localApp).get(`/api/documents/${validPdfDocId}/content?download=1`).set('Authorization', `Bearer ${bobToken}`)).status,
+    403,
+  );
+
+  const bobValidPngPreview = await request(localApp)
+    .get(`/api/documents/${validPngDocId}/content`)
+    .set('Authorization', `Bearer ${bobToken}`)
+    .buffer(true)
+    .parse((res, cb) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (c: Buffer) => chunks.push(c));
+      res.on('end', () => cb(null, Buffer.concat(chunks)));
+    });
+  assert.equal(bobValidPngPreview.status, 200);
+  assert.equal(bobValidPngPreview.headers['content-type'], 'image/png');
+  assert.equal(bobValidPngPreview.headers['x-trustvault-preview'], 'server-generated');
+  assert.notEqual(Buffer.compare(bobValidPngPreview.body as Buffer, validPngPayload), 0);
+  assert.equal(
+    (await request(localApp).get(`/api/documents/${validPngDocId}/content?download=1`).set('Authorization', `Bearer ${bobToken}`)).status,
+    403,
+  );
 
   // 4. Revoking Bob's share immediately blocks the preview (404)
   await request(localApp)

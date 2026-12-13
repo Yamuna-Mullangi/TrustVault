@@ -1,4 +1,9 @@
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { createCanvas, loadImage, type Canvas, type SKRSContext2D } from '@napi-rs/canvas';
+import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { and, desc, eq, isNotNull, isNull, ne } from 'drizzle-orm';
 import { db } from '../src/db/index.ts';
 import {
@@ -11,6 +16,21 @@ import { writeAuditLog } from './audit.ts';
 
 export const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024; // 10 MiB
 export const MAX_PREVIEW_TEXT_BYTES = 32 * 1024; // 32 KiB server preview cap
+const MAX_PREVIEW_IMAGE_DIM = 1200;
+const MAX_PREVIEW_PDF_PAGES = 5;
+const MAX_PREVIEW_PDF_WIDTH = 1080;
+const MAX_PREVIEW_PDF_HEIGHT = 4800;
+
+const nodeRequire = createRequire(import.meta.url);
+const pdfjsRoot = path.dirname(nodeRequire.resolve('pdfjs-dist/package.json'));
+const pdfjsWorkerPath = path.join(pdfjsRoot, 'legacy', 'build', 'pdf.worker.mjs');
+const pdfjsFontsDir = path.join(pdfjsRoot, 'standard_fonts');
+if (fs.existsSync(pdfjsWorkerPath)) {
+  pdfjs.GlobalWorkerOptions.workerSrc = pathToFileURL(pdfjsWorkerPath).href;
+}
+const PDF_STANDARD_FONTS_URL = fs.existsSync(pdfjsFontsDir)
+  ? pathToFileURL(`${pdfjsFontsDir}${path.sep}`).href
+  : undefined;
 
 export interface DocumentMetadata {
   id: string;
@@ -192,10 +212,20 @@ const PREVIEWABLE_APPLICATION_MIME_TYPES = new Set([
   'application/ecmascript',
 ]);
 
+const PREVIEWABLE_IMAGE_MIME_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/webp',
+  'image/gif',
+  'image/bmp',
+  'image/avif',
+]);
+
 export type ViewOnlyPreviewResult =
   | {
       supported: true;
-      contentType: 'text/plain; charset=utf-8';
+      contentType: 'text/plain; charset=utf-8' | 'image/png';
       previewBytes: Buffer;
       truncated: boolean;
     }
@@ -204,21 +234,227 @@ export type ViewOnlyPreviewResult =
       reason: string;
     };
 
+function stampViewWatermark(
+  ctx: SKRSContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, width, height);
+  ctx.clip();
+  ctx.translate(x + width / 2, y + height / 2);
+  ctx.rotate(-Math.PI / 7);
+
+  // Subtle diagonal hairline pattern ensures watermark visibility regardless of font/background
+  ctx.strokeStyle = 'rgba(20, 42, 33, 0.08)';
+  ctx.lineWidth = 1;
+  const bandStep = Math.max(24, Math.min(96, Math.round(Math.min(width, height) / 4)));
+  for (let offsetY = -height; offsetY <= height; offsetY += bandStep) {
+    ctx.beginPath();
+    ctx.moveTo(-width, offsetY);
+    ctx.lineTo(width, offsetY);
+    ctx.stroke();
+  }
+
+  const fontSize = Math.max(11, Math.min(26, Math.round(width / 18)));
+  ctx.font = `bold ${fontSize}px sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const stepX = Math.max(190, Math.round(width / 2));
+  const stepY = Math.max(130, Math.round(height / 3));
+  for (let row = -2; row <= 2; row += 1) {
+    for (let col = -2; col <= 2; col += 1) {
+      const cx = col * stepX;
+      const cy = row * stepY;
+      ctx.fillStyle = 'rgba(248, 246, 237, 0.24)';
+      ctx.fillText('TRUSTVAULT • VIEW ONLY', cx + 1, cy + 1);
+      ctx.fillStyle = 'rgba(20, 42, 33, 0.16)';
+      ctx.fillText('TRUSTVAULT • VIEW ONLY', cx, cy);
+    }
+  }
+  ctx.restore();
+}
+
+async function generateImagePreview(fileBytes: Buffer): Promise<ViewOnlyPreviewResult> {
+  try {
+    const img = await loadImage(fileBytes);
+    if (!img.width || !img.height) {
+      return {
+        supported: false,
+        reason:
+          'Unable to generate a safe preview for this image file. The original file is withheld; request Download permission from the owner.',
+      };
+    }
+
+    const scale = Math.min(1, MAX_PREVIEW_IMAGE_DIM / Math.max(img.width, img.height));
+    const width = Math.max(1, Math.round(img.width * scale));
+    const height = Math.max(1, Math.round(img.height * scale));
+    const canvas = createCanvas(width, height);
+    const ctx = canvas.getContext('2d');
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(img, 0, 0, width, height);
+    stampViewWatermark(ctx, 0, 0, width, height);
+
+    return {
+      supported: true,
+      contentType: 'image/png',
+      previewBytes: canvas.toBuffer('image/png'),
+      truncated: false,
+    };
+  } catch {
+    return {
+      supported: false,
+      reason:
+        'Safe server-generated preview could not decode this image file. The original file is withheld; request Download permission from the owner.',
+    };
+  }
+}
+
+async function generatePdfPreview(fileBytes: Buffer): Promise<ViewOnlyPreviewResult> {
+  let loadingTask: pdfjs.PDFDocumentLoadingTask | null = null;
+  try {
+    loadingTask = pdfjs.getDocument({
+      data: new Uint8Array(fileBytes),
+      disableFontFace: true,
+      useWorkerFetch: false,
+      standardFontDataUrl: PDF_STANDARD_FONTS_URL,
+      verbosity: 0,
+    });
+    const pdfDoc = await loadingTask.promise;
+    const totalPages = pdfDoc.numPages;
+    if (totalPages < 1) {
+      return {
+        supported: false,
+        reason:
+          'This PDF has no renderable pages in View-only mode. The original file is withheld; request Download permission from the owner.',
+      };
+    }
+
+    const pageGap = 18;
+    const renderedPages: Array<{ canvas: Canvas; width: number; height: number }> = [];
+    let totalHeight = 0;
+    let maxWidth = 1;
+    let truncated = totalPages > MAX_PREVIEW_PDF_PAGES;
+
+    const pageLimit = Math.min(totalPages, MAX_PREVIEW_PDF_PAGES);
+    for (let pageNumber = 1; pageNumber <= pageLimit; pageNumber += 1) {
+      const page = await pdfDoc.getPage(pageNumber);
+      const baseViewport = page.getViewport({ scale: 1 });
+      const fitScale = Math.min(
+        1.8,
+        Math.max(0.6, MAX_PREVIEW_PDF_WIDTH / Math.max(1, baseViewport.width)),
+      );
+      const viewport = page.getViewport({ scale: fitScale });
+      const w = Math.max(1, Math.round(viewport.width));
+      const h = Math.max(1, Math.round(viewport.height));
+
+      if (renderedPages.length > 0 && totalHeight + pageGap + h > MAX_PREVIEW_PDF_HEIGHT) {
+        truncated = true;
+        break;
+      }
+
+      const pageCanvas = createCanvas(w, h);
+      const pageCtx = pageCanvas.getContext('2d');
+      pageCtx.fillStyle = '#ffffff';
+      pageCtx.fillRect(0, 0, w, h);
+
+      const renderParams = {
+        canvasContext: pageCtx,
+        canvas: pageCanvas,
+        viewport,
+      } as unknown as Parameters<typeof page.render>[0];
+      await page.render(renderParams).promise;
+
+      renderedPages.push({ canvas: pageCanvas, width: w, height: h });
+      maxWidth = Math.max(maxWidth, w);
+      totalHeight += (renderedPages.length > 1 ? pageGap : 0) + h;
+    }
+
+    const footerHeight = truncated ? 46 : 0;
+    const composite = createCanvas(maxWidth, Math.max(1, totalHeight + footerHeight));
+    const ctx = composite.getContext('2d');
+    ctx.fillStyle = '#eff0e6';
+    ctx.fillRect(0, 0, maxWidth, composite.height);
+
+    let y = 0;
+    for (const item of renderedPages) {
+      const x = Math.round((maxWidth - item.width) / 2);
+      ctx.drawImage(
+        item.canvas as unknown as Parameters<typeof ctx.drawImage>[0],
+        x,
+        y,
+      );
+      stampViewWatermark(ctx, x, y, item.width, item.height);
+      ctx.strokeStyle = '#cdd6c6';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x + 0.5, y + 0.5, item.width - 1, item.height - 1);
+      y += item.height + pageGap;
+    }
+
+    if (truncated) {
+      const bannerY = totalHeight;
+      ctx.fillStyle = '#142a21';
+      ctx.fillRect(0, bannerY, maxWidth, footerHeight);
+      ctx.fillStyle = '#f8f6ed';
+      ctx.font = 'bold 14px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(
+        `Showing ${renderedPages.length} of ${totalPages} pages (View-only preview — request Download permission for full PDF)`,
+        maxWidth / 2,
+        bannerY + footerHeight / 2,
+      );
+    }
+
+    return {
+      supported: true,
+      contentType: 'image/png',
+      previewBytes: composite.toBuffer('image/png'),
+      truncated,
+    };
+  } catch {
+    return {
+      supported: false,
+      reason:
+        'Safe server-generated preview is not supported for this PDF file in View-only mode. The original file is withheld; request Download permission from the owner.',
+    };
+  } finally {
+    if (loadingTask) {
+      await loadingTask.destroy().catch(() => {});
+    }
+  }
+}
+
 /**
  * Generates a server-derived inline preview for `VIEW`-only recipients so the
  * original `fileBytes` are never delivered on the inline view endpoint.
  *
- * Supported formats: UTF-8 text-based files (`text/*`, `application/json`,
- * `application/xml`, and script types downgraded to plain text). Binary formats
- * (PDF, raster images, archives, executables) are refused without falling back
- * to the original bytes.
+ * Supported formats:
+ * - UTF-8 text-based files (`text/*`, `application/json`, `application/xml`,
+ *   and script types) -> normalized 32 KB-capped `text/plain; charset=utf-8`
+ * - Raster images (`image/png`, `image/jpeg`, `image/webp`, `image/gif`, etc.)
+ *   -> re-encoded, resized, watermarked `image/png` (EXIF stripped)
+ * - Valid PDF files (`application/pdf`) -> server-rendered watermarked `image/png`
+ *   preview of pages 1–5 (never sends raw `%PDF-` bytes)
  */
-export function generateViewOnlyPreview(
+export async function generateViewOnlyPreview(
   fileBytes: Buffer,
   mimeType: string,
   filename: string,
-): ViewOnlyPreviewResult {
+): Promise<ViewOnlyPreviewResult> {
   const normalized = normalizeMimeType(mimeType);
+  if (normalized === 'application/pdf') {
+    return generatePdfPreview(fileBytes);
+  }
+  if (PREVIEWABLE_IMAGE_MIME_TYPES.has(normalized)) {
+    return generateImagePreview(fileBytes);
+  }
+
   const isTextFamily =
     normalized.startsWith('text/') ||
     PREVIEWABLE_APPLICATION_MIME_TYPES.has(normalized);

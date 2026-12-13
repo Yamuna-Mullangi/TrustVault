@@ -260,7 +260,7 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps = {}): Router {
       }
 
       if (!canDownload) {
-        const preview = generateViewOnlyPreview(
+        const preview = await generateViewOnlyPreview(
           doc.fileBytes,
           doc.mimeType,
           doc.filename,
@@ -284,10 +284,11 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps = {}): Router {
           truncated: preview.truncated,
         });
 
+        const previewExt = preview.contentType === 'image/png' ? '.png' : '.txt';
         res.setHeader('Content-Type', preview.contentType);
         res.setHeader(
           'Content-Disposition',
-          buildContentDisposition('inline', `preview-${doc.filename}.txt`),
+          buildContentDisposition('inline', `preview-${doc.filename}${previewExt}`),
         );
         res.setHeader('Content-Length', String(preview.previewBytes.length));
         res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
